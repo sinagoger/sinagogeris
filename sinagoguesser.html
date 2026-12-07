@@ -1,0 +1,2528 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sinagoguesser</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- D3 y TopoJSON para dibujar fronteras reales vectoriales con zoom y arrastre -->
+    <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+    <style>
+        :root {
+            --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+            --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: #0b0f17;
+            background-image:
+                radial-gradient(at 15% 10%, rgba(245, 158, 11, 0.07) 0px, transparent 50%),
+                radial-gradient(at 85% 90%, rgba(59, 130, 246, 0.08) 0px, transparent 55%),
+                linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+            background-size: 100% 100%, 100% 100%, 30px 30px, 30px 30px;
+            color: #f1f5f9;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        /* Estilos del mapa vectorial interactivo */
+        #vector-map-svg {
+            cursor: grab;
+            touch-action: none;
+            user-select: none;
+        }
+
+        #vector-map-svg:active {
+            cursor: grabbing;
+        }
+
+        .country-border {
+            fill: #1e293b;
+            stroke: #334155;
+            stroke-width: 0.45;
+            cursor: pointer;
+            transition: fill 0.2s ease;
+        }
+
+        .country-border:hover {
+            fill: #273549;
+        }
+
+        .country-border.is-selected {
+            fill: #334155;
+            stroke: #fbbf24;
+        }
+
+        .graticule-line {
+            fill: none;
+            stroke: rgba(148, 163, 184, 0.08);
+            stroke-width: 0.5;
+            pointer-events: none;
+        }
+
+        /* Animación de volteo estilo Wordle */
+        @keyframes tileFlip {
+            0% {
+                transform: perspective(600px) rotateX(0deg) scale(1);
+            }
+            45% {
+                transform: perspective(600px) rotateX(88deg) scale(0.96);
+            }
+            55% {
+                transform: perspective(600px) rotateX(88deg) scale(0.96);
+            }
+            100% {
+                transform: perspective(600px) rotateX(0deg) scale(1);
+            }
+        }
+
+        .tile-flip {
+            animation: tileFlip 0.62s var(--ease-out-expo) both;
+        }
+
+        /* Animación de aparición suave para filas de intentos */
+        @keyframes rowReveal {
+            0% {
+                opacity: 0;
+                transform: translateY(-8px) scale(0.97);
+            }
+            100% {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+        }
+
+        .row-reveal {
+            animation: rowReveal 0.48s var(--ease-spring) forwards;
+        }
+
+        /* Sacudida suave cuando el país no es válido */
+        @keyframes gentleShake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-5px); }
+            40%, 80% { transform: translateX(5px); }
+        }
+
+        .shake-error {
+            animation: gentleShake 0.38s ease-in-out;
+        }
+
+        /* Animación de giro festivo para el Easter Egg musical */
+        @keyframes spinJoy {
+            0% { transform: rotate(0deg) scale(1); }
+            50% { transform: rotate(180deg) scale(1.22); }
+            100% { transform: rotate(360deg) scale(1); }
+        }
+
+        .star-playing {
+            animation: spinJoy 2.4s linear infinite;
+            filter: drop-shadow(0 0 8px rgba(251, 191, 36, 0.75));
+        }
+
+        @keyframes floatNote {
+            0% { opacity: 0; transform: translateY(0) scale(0.7) rotate(-10deg); }
+            25% { opacity: 1; }
+            100% { opacity: 0; transform: translateY(-28px) scale(1.1) rotate(12deg); }
+        }
+
+        .music-note-particle {
+            position: absolute;
+            pointer-events: none;
+            animation: floatNote 1.4s ease-out forwards;
+        }
+
+        /* Lluvia de estrellas doradas (Easter Egg Mazel Tov / Shalom) */
+        @keyframes starRainFall {
+            0% {
+                opacity: 0;
+                transform: translateY(-20px) rotate(0deg) scale(0.6);
+            }
+            15% {
+                opacity: 1;
+            }
+            100% {
+                opacity: 0;
+                transform: translateY(105vh) rotate(360deg) scale(1.1);
+            }
+        }
+
+        .star-rain-particle {
+            position: fixed;
+            top: -10px;
+            pointer-events: none;
+            z-index: 60;
+            animation: starRainFall 2.4s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+        }
+
+        /* Parpadeo suave de llama para la Januquiá y las velas de Shabat */
+        @keyframes candleFlicker {
+            0%, 100% { transform: scale(1) rotate(-2deg); opacity: 0.95; }
+            50% { transform: scale(1.15, 0.9) rotate(2deg); opacity: 1; }
+        }
+
+        .candle-flame {
+            transform-origin: center bottom;
+            animation: candleFlicker 0.9s ease-in-out infinite alternate;
+        }
+
+        /* Modo Shabat relajado */
+        body.shabbat-mode {
+            background-color: #070912;
+            background-image:
+                radial-gradient(at 50% 100%, rgba(251, 191, 36, 0.14) 0px, transparent 60%),
+                radial-gradient(at 15% 10%, rgba(168, 85, 247, 0.08) 0px, transparent 50%),
+                linear-gradient(to right, rgba(251, 191, 36, 0.03) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(251, 191, 36, 0.03) 1px, transparent 1px);
+        }
+
+        /* Balanceo suave de oración (shuckling) junto al borde de la pantalla */
+        @keyframes kotelPrayBow {
+            0%, 100% { transform: translateX(0) rotate(0deg); }
+            50% { transform: translateX(3px) rotate(4deg); }
+        }
+
+        .kotel-praying-figure {
+            transform-origin: bottom right;
+            animation: kotelPrayBow 2.2s ease-in-out infinite;
+        }
+
+        /* Salto de victoria en las fichas numéricas */
+        @keyframes winBounce {
+            0%, 100% { transform: translateY(0); }
+            40% { transform: translateY(-7px); }
+            70% { transform: translateY(2px); }
+        }
+
+        .win-bounce {
+            animation: winBounce 0.65s var(--ease-spring) both;
+        }
+
+        /* Transiciones fluidas de modales */
+        .modal-backdrop {
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s var(--ease-out-expo);
+        }
+
+        .modal-backdrop.is-open {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .modal-panel {
+            opacity: 0;
+            transform: translateY(14px) scale(0.96);
+            transition: opacity 0.34s var(--ease-out-expo), transform 0.38s var(--ease-out-expo);
+        }
+
+        .modal-backdrop.is-open .modal-panel {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+        }
+
+        /* Transición fluida del desplegable de autocompletado */
+        .dropdown-menu {
+            opacity: 0;
+            transform: translateY(6px) scale(0.98);
+            pointer-events: none;
+            transition: opacity 0.22s var(--ease-out-expo), transform 0.24s var(--ease-out-expo);
+        }
+
+        .dropdown-menu.is-visible {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+            pointer-events: auto;
+        }
+
+        /* Scrollbar oscuro para el autocompletado */
+        .custom-scroll::-webkit-scrollbar {
+            width: 5px;
+        }
+        .custom-scroll::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 9999px;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between antialiased selection:bg-amber-500 selection:text-slate-950 relative overflow-x-hidden">
+
+    <!-- Marca de agua geométrica muy sutil en el fondo -->
+    <div class="pointer-events-none fixed inset-0 flex items-center justify-center opacity-[0.03] z-0" aria-hidden="true">
+        <svg class="w-[520px] h-[520px] text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.6">
+            <polygon points="12 2 20.66 17 3.34 17 12 2"/>
+            <polygon points="12 22 20.66 7 3.34 7 12 22"/>
+        </svg>
+    </div>
+
+    <!-- Barra Superior Minimalista estilo Wordle (Modo Oscuro) -->
+    <header class="w-full border-b border-slate-800/90 bg-slate-950/85 backdrop-blur-md sticky top-0 z-30 transition-colors">
+        <div class="max-w-lg mx-auto px-4 h-14 flex items-center justify-between">
+            <!-- Botón de Ayuda -->
+            <button id="btn-help" aria-label="Cómo jugar" class="w-9 h-9 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-800/80 hover:text-slate-100 active:scale-90 transition-all duration-200 cursor-pointer">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"/>
+                    <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
+                    <circle cx="12" cy="17" r="0.6" fill="currentColor"/>
+                </svg>
+            </button>
+
+            <!-- Título con Estrella de David (Easter Egg musical al tocar) -->
+            <div id="easter-egg-star" role="button" tabindex="0" title="Toca la estrella para cambiar a Hava Nagila..." class="relative flex items-center gap-2 select-none group cursor-pointer active:scale-95 transition-transform">
+                <svg id="header-star-icon" class="w-5 h-5 text-amber-400 transition-transform duration-500 ease-out group-hover:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="12 2 20.66 17 3.34 17 12 2"/>
+                    <polygon points="12 22 20.66 7 3.34 7 12 22"/>
+                </svg>
+                <h1 class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-100">
+                    SINAGOGUESSER
+                </h1>
+            </div>
+
+            <!-- Botones derechos: Sonido, Control de Volumen y Estadísticas -->
+            <div class="flex items-center gap-1.5">
+                <button id="btn-mute" aria-label="Silenciar o activar música" title="Sonido" class="w-9 h-9 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-800/80 hover:text-slate-100 active:scale-90 transition-all duration-200 cursor-pointer">
+                    <svg id="icon-sound-on" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" stroke-linejoin="round"/>
+                        <path d="M15.54 8.46a5 5 0 0 1 0 7.07" stroke-linecap="round"/>
+                        <path d="M19.07 4.93a10 10 0 0 1 0 14.14" stroke-linecap="round"/>
+                    </svg>
+                    <svg id="icon-sound-off" class="w-5 h-5 hidden text-slate-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" stroke-linejoin="round"/>
+                        <line x1="23" y1="9" x2="17" y2="15" stroke-linecap="round"/>
+                        <line x1="17" y1="9" x2="23" y2="15" stroke-linecap="round"/>
+                    </svg>
+                </button>
+
+                <input
+                    id="volume-slider"
+                    type="range"
+                    min="0"
+                    max="100"
+                    value="35"
+                    aria-label="Volumen de la música"
+                    title="Volumen"
+                    class="w-12 sm:w-16 h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-400"
+                />
+
+                <button id="btn-stats" aria-label="Estadísticas" class="w-9 h-9 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-800/80 hover:text-slate-100 active:scale-90 transition-all duration-200 cursor-pointer">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M18 20V10M12 20V4M6 20v-6"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Barra superior de Insignias Permanentes Desbloqueadas -->
+    <div id="top-badges-bar" class="hidden w-full border-b border-amber-400/20 bg-slate-900/75 backdrop-blur-xs relative z-20">
+        <div id="top-badges-list" class="max-w-lg mx-auto px-4 py-1.5 flex items-center justify-center flex-wrap gap-1.5">
+            <!-- Se renderizan dinámicamente las insignias permanentes -->
+        </div>
+    </div>
+
+    <!-- Figura con kipá apoyada contra el borde derecho de la pantalla como si fuese el Muro -->
+    <div id="kotel-figure-container" class="hidden pointer-events-none fixed bottom-8 right-0 z-20 pr-0.5 select-none" aria-hidden="true">
+        <svg class="kotel-praying-figure w-16 h-28 drop-shadow-[0_4px_14px_rgba(0,0,0,0.85)]" viewBox="0 0 64 110" fill="none">
+            <!-- Borde luminoso sutil simulando la piedra del Muro en el filo de la pantalla -->
+            <line x1="62" y1="6" x2="62" y2="106" stroke="#fbbf24" stroke-opacity="0.45" stroke-width="2" stroke-linecap="round"/>
+            <!-- Papelito blanco doblado (kvitel) metido en el borde -->
+            <polygon points="61,44 53,42 55,47" fill="#f8fafc"/>
+            <!-- Silueta de perfil mirando hacia el borde derecho -->
+            <!-- Cabeza -->
+            <circle cx="38" cy="24" r="10.5" fill="#1e293b" stroke="#475569" stroke-width="1.3"/>
+            <!-- Kipá sobre la coronilla -->
+            <path d="M27.5 21 C30 13, 41 12, 45.5 18.5 Z" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+            <!-- Barba y patilla (payot) estilizadas -->
+            <path d="M44 26 Q47 32 41 35 Q37 35 36 31" fill="#0f172a"/>
+            <path d="M35 23 Q34 29 36 32" stroke="#0f172a" stroke-width="1.8" stroke-linecap="round"/>
+            <!-- Torso con abrigo oscuro y talit (manto de oración con franjas) -->
+            <path d="M23 106 L25 46 C25 38, 33 35, 42 36 L49 48 L47 106 Z" fill="#0f172a" stroke="#334155" stroke-width="1.3"/>
+            <path d="M26 44 L45 44 L44 54 L25 54 Z" fill="#f1f5f9"/>
+            <line x1="25.5" y1="47" x2="44.5" y2="47" stroke="#2563eb" stroke-width="1.5"/>
+            <line x1="25.2" y1="51" x2="44.2" y2="51" stroke="#2563eb" stroke-width="1.5"/>
+            <!-- Mano apoyada contra el borde de la pantalla (el Muro) -->
+            <path d="M38 48 L54 44 L61 44" stroke="#cbd5e1" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+    </div>
+
+    <!-- Notificación Toast Flotante -->
+    <div id="toast" role="status" aria-live="polite" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 -translate-y-2 transition-all duration-300 ease-out max-w-[92vw]">
+        <div id="toast-msg" class="bg-slate-100 text-slate-950 text-xs sm:text-sm font-bold px-4 py-2.5 rounded-xl shadow-xl tracking-wide text-center leading-snug"></div>
+    </div>
+
+    <!-- Contenedor Principal del Juego -->
+    <main class="w-full max-w-lg mx-auto px-4 py-4 sm:py-5 flex-1 flex flex-col justify-between gap-3.5 relative z-10">
+
+        <!-- Tarjeta con las 5 cifras estilo fichas Wordle -->
+        <section class="relative bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 text-center shadow-lg overflow-hidden transition-all duration-300">
+            <!-- Detalles decorativos dorados en las esquinas -->
+            <div class="absolute top-2.5 left-2.5 w-2.5 h-2.5 border-t border-l border-amber-400/50 rounded-tl-xs pointer-events-none"></div>
+            <div class="absolute top-2.5 right-2.5 w-2.5 h-2.5 border-t border-r border-amber-400/50 rounded-tr-xs pointer-events-none"></div>
+            <div class="absolute bottom-2.5 left-2.5 w-2.5 h-2.5 border-b border-l border-amber-400/50 rounded-bl-xs pointer-events-none"></div>
+            <div class="absolute bottom-2.5 right-2.5 w-2.5 h-2.5 border-b border-r border-amber-400/50 rounded-br-xs pointer-events-none"></div>
+
+            <div class="flex items-center justify-center gap-2 mb-2.5">
+                <span id="mode-badge" class="text-[11px] font-bold uppercase tracking-widest text-amber-300 bg-amber-500/10 border border-amber-400/25 px-2.5 py-0.5 rounded-full transition-colors">
+                    Reto Diario #1
+                </span>
+            </div>
+
+            <p class="text-xs sm:text-sm text-slate-400 font-medium mb-3">
+                ¿Qué país tiene este número de sinagogas?
+            </p>
+
+            <!-- 5 Fichas de dígitos estilo Wordle -->
+            <div id="number-tiles" class="flex items-center justify-center gap-1.5 sm:gap-2 my-1" aria-label="Número de sinagogas">
+                <!-- Se rellena dinámicamente con 5 fichas -->
+            </div>
+
+            <div class="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
+                <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400/80"></span>
+                <span>197 estados reconocidos por EE. UU.</span>
+                <button id="secret-coin-btn" type="button" aria-label="Moneda escondida" title="¿Qué brilla ahí?" class="ml-0.5 text-[11px] opacity-25 hover:opacity-90 active:scale-125 transition-all duration-200 cursor-pointer select-none">🪙</button>
+            </div>
+        </section>
+
+        <!-- Mapa interactivo de alta calidad con zoom, arrastre y fronteras reales -->
+        <section class="relative bg-slate-900/90 border border-slate-800 rounded-2xl p-2.5 shadow-lg overflow-hidden">
+            <div class="flex items-center justify-between px-1.5 pt-0.5 pb-2 gap-2">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5 shrink-0">
+                    <svg class="w-3.5 h-3.5 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <line x1="2" y1="12" x2="22" y2="12"></line>
+                        <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+                    </svg>
+                    <span>Mapa</span>
+                </span>
+                <div class="flex items-center gap-2 min-w-0">
+                    <span id="map-hint-label" class="text-[10px] text-slate-400 font-medium truncate">
+                        Arrastra o amplía para explorar fronteras
+                    </span>
+                    <button id="btn-reset-map" type="button" class="text-[10px] font-bold text-amber-300 hover:text-amber-200 bg-amber-400/10 hover:bg-amber-400/20 px-2 py-0.5 rounded-md border border-amber-400/25 transition-colors cursor-pointer shrink-0">
+                        Centrar
+                    </button>
+                </div>
+            </div>
+            <div class="w-full h-52 sm:h-60 rounded-xl border border-slate-800 relative overflow-hidden bg-[#0a101d]">
+                <svg id="vector-map-svg" class="w-full h-full block"></svg>
+
+                <!-- Controles táctiles y de ratón para Zoom (+ / -) -->
+                <div class="absolute top-2.5 left-2.5 flex flex-col bg-slate-900/90 border border-slate-700/80 rounded-lg overflow-hidden shadow-lg z-10">
+                    <button id="btn-zoom-in" type="button" aria-label="Acercar mapa" class="w-7 h-7 flex items-center justify-center text-slate-200 hover:bg-slate-800 active:bg-slate-700 font-bold text-base border-b border-slate-700/70 transition-colors cursor-pointer">+</button>
+                    <button id="btn-zoom-out" type="button" aria-label="Alejar mapa" class="w-7 h-7 flex items-center justify-center text-slate-200 hover:bg-slate-800 active:bg-slate-700 font-bold text-base transition-colors cursor-pointer">−</button>
+                </div>
+
+                <!-- Etiqueta flotante al tocar un país en el mapa -->
+                <div id="map-country-pill" class="hidden absolute bottom-2.5 left-1/2 -translate-x-1/2 z-10 bg-slate-950/95 border border-slate-700/90 text-slate-100 px-3 py-1.5 rounded-full shadow-xl flex items-center gap-2 text-xs font-bold backdrop-blur-md">
+                    <span id="map-selected-name" class="truncate max-w-[160px] text-amber-300">—</span>
+                    <button id="btn-use-map-country" type="button" class="bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold transition-all cursor-pointer">
+                        Probar
+                    </button>
+                </div>
+
+                <!-- Indicador de carga del mapa -->
+                <div id="map-loading" class="absolute inset-0 flex items-center justify-center bg-[#0a101d]/80 text-xs text-slate-400 font-medium pointer-events-none transition-opacity duration-300">
+                    Cargando fronteras...
+                </div>
+            </div>
+        </section>
+
+        <!-- 5 Filas estilo Wordle -->
+        <section id="board" class="flex flex-col gap-2" aria-label="Intentos">
+            <!-- Se renderizan 5 filas dinámicamente -->
+        </section>
+
+        <!-- Zona de entrada / Buscador de países -->
+        <section id="input-area" class="relative pt-1">
+            <div id="autocomplete-list" class="dropdown-menu hidden absolute bottom-full left-0 right-0 mb-2 bg-slate-900/95 backdrop-blur-md border border-slate-700 rounded-xl shadow-2xl max-h-56 overflow-y-auto custom-scroll z-30 divide-y divide-slate-800">
+            </div>
+
+            <form id="guess-form" class="flex gap-2" autocomplete="off">
+                <div class="relative flex-1">
+                    <input
+                        id="country-input"
+                        type="text"
+                        placeholder="Escribe un país..."
+                        aria-label="Nombre del país"
+                        class="w-full h-12 px-4 rounded-xl bg-slate-900 border-2 border-slate-800 text-slate-100 placeholder-slate-500 font-medium text-sm sm:text-base focus:outline-none focus:border-amber-400 focus:ring-4 focus:ring-amber-400/10 transition-all duration-200"
+                    />
+                </div>
+                <button
+                    id="submit-btn"
+                    type="submit"
+                    class="h-12 px-5 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 font-bold text-sm tracking-wide transition-all duration-150 shrink-0 shadow-md cursor-pointer"
+                >
+                    Probar
+                </button>
+            </form>
+        </section>
+
+        <!-- Barra de Fin de Partida -->
+        <section id="endgame-bar" class="hidden flex gap-2 pt-1">
+            <button
+                id="btn-open-results"
+                type="button"
+                class="flex-1 h-12 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white font-bold text-sm transition-all duration-150 shadow-md cursor-pointer"
+            >
+                Ver resultado
+            </button>
+            <button
+                id="btn-practice"
+                type="button"
+                class="h-12 px-4 rounded-xl bg-slate-900 border-2 border-slate-700 hover:border-slate-500 active:scale-95 text-slate-200 font-bold text-sm transition-all duration-150 cursor-pointer"
+            >
+                Otro país
+            </button>
+        </section>
+
+    </main>
+
+    <!-- Footer minimalista (Easter Egg Modo Shabat al tocar 5 veces) -->
+    <footer class="w-full py-2.5 text-center text-[11px] text-slate-500 relative z-10 select-none">
+        <span id="shabbat-footer-trigger" class="cursor-pointer hover:text-slate-300 transition-colors" title="Toca varias veces para entrar en paz...">
+            Un reto nuevo cada día · Sinagoguesser
+        </span>
+    </footer>
+
+    <!-- Velas decorativas de Shabat (ocultas hasta activar el Easter Egg) -->
+    <div id="shabbat-candles" class="hidden pointer-events-none fixed bottom-3 inset-x-4 flex justify-between items-end z-20 opacity-90" aria-hidden="true">
+        <svg class="w-10 h-16 drop-shadow-[0_0_12px_rgba(251,191,36,0.6)]" viewBox="0 0 40 70">
+            <ellipse class="candle-flame" cx="20" cy="14" rx="4.5" ry="8" fill="#fbbf24"/>
+            <ellipse class="candle-flame" cx="20" cy="15" rx="2" ry="4" fill="#fef3c7"/>
+            <rect x="15" y="23" width="10" height="36" rx="2" fill="#f8fafc"/>
+            <path d="M10 59 H30 L27 66 H13 Z" fill="#d97706"/>
+        </svg>
+        <svg class="w-10 h-16 drop-shadow-[0_0_12px_rgba(251,191,36,0.6)]" viewBox="0 0 40 70">
+            <ellipse class="candle-flame" cx="20" cy="14" rx="4.5" ry="8" fill="#fbbf24"/>
+            <ellipse class="candle-flame" cx="20" cy="15" rx="2" ry="4" fill="#fef3c7"/>
+            <rect x="15" y="23" width="10" height="36" rx="2" fill="#f8fafc"/>
+            <path d="M10 59 H30 L27 66 H13 Z" fill="#d97706"/>
+        </svg>
+    </div>
+
+    <!-- Modal: Cómo Jugar (con Januquiá interactiva de 9 brazos) -->
+    <div id="modal-help" class="modal-backdrop fixed inset-0 z-40 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-sm w-full p-6 shadow-2xl relative text-slate-200">
+            <button data-close="modal-help" aria-label="Cerrar" class="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-800 hover:text-slate-100 active:scale-90 transition-all cursor-pointer">
+                ✕
+            </button>
+
+            <div class="flex items-center gap-2.5 mb-3">
+                <svg class="hanukkiah-svg w-8 h-7 text-amber-400 shrink-0 cursor-pointer hover:scale-110 transition-transform" title="Toca para encender las velas de Janucá" viewBox="0 0 36 26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M18 3v20"/>
+                    <path d="M13 23h10"/>
+                    <path d="M3 8c0 5.5 6.5 8.5 15 8.5S33 13.5 33 8"/>
+                    <path d="M6.5 8c0 4.2 5 6.5 11.5 6.5S29.5 12.2 29.5 8"/>
+                    <path d="M10 8c0 2.8 3.5 4.5 8 4.5s8-1.7 8-4.5"/>
+                    <path d="M13.5 8c0 1.5 2 2.5 4.5 2.5s4.5-1 4.5-2.5"/>
+                    <g class="hanukkah-flames"></g>
+                </svg>
+                <h2 class="text-base font-bold text-slate-100">Cómo jugar</h2>
+            </div>
+
+            <p class="text-sm text-slate-400 leading-relaxed mb-4">
+                Adivina el país que tiene el número exacto de sinagogas indicado en <strong class="text-slate-200">5 intentos</strong>. Puedes ampliar y mover el mapa para ver las fronteras.
+            </p>
+
+            <div class="space-y-2.5 text-xs text-slate-300 border-t border-b border-slate-800 py-3.5 mb-4">
+                <div class="flex items-center gap-2.5">
+                    <span class="w-6 h-6 rounded-md bg-emerald-600 text-white font-bold flex items-center justify-center shrink-0">✓</span>
+                    <span><strong class="text-white">Verde:</strong> ¡País correcto!</span>
+                </div>
+                <div class="flex items-center gap-2.5">
+                    <span class="w-6 h-6 rounded-md bg-amber-400 text-slate-950 font-bold flex items-center justify-center shrink-0">↗</span>
+                    <span><strong class="text-white">Amarillo:</strong> País cercano (menos de 2.500 km).</span>
+                </div>
+                <div class="flex items-center gap-2.5">
+                    <span class="w-6 h-6 rounded-md bg-slate-700 text-slate-200 font-bold flex items-center justify-center shrink-0">↙</span>
+                    <span><strong class="text-white">Gris:</strong> País lejano. La flecha señala hacia dónde ir.</span>
+                </div>
+            </div>
+
+            <button data-close="modal-help" class="w-full h-10 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-slate-950 font-bold text-sm transition-all cursor-pointer">
+                Entendido
+            </button>
+        </div>
+    </div>
+
+    <!-- Modal: Resultados y Estadísticas (con Menorá discreta) -->
+    <div id="modal-stats" class="modal-backdrop fixed inset-0 z-40 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-sm w-full p-6 shadow-2xl relative text-center text-slate-200">
+            <button data-close="modal-stats" aria-label="Cerrar" class="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-800 hover:text-slate-100 active:scale-90 transition-all cursor-pointer">
+                ✕
+            </button>
+
+            <!-- Januquiá interactiva de 9 velas -->
+            <div class="flex justify-center mb-2">
+                <svg class="hanukkiah-svg w-9 h-8 text-amber-400 cursor-pointer hover:scale-110 transition-transform" title="Toca para encender las velas de Janucá" viewBox="0 0 36 26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M18 3v20"/>
+                    <path d="M13 23h10"/>
+                    <path d="M3 8c0 5.5 6.5 8.5 15 8.5S33 13.5 33 8"/>
+                    <path d="M6.5 8c0 4.2 5 6.5 11.5 6.5S29.5 12.2 29.5 8"/>
+                    <path d="M10 8c0 2.8 3.5 4.5 8 4.5s8-1.7 8-4.5"/>
+                    <path d="M13.5 8c0 1.5 2 2.5 4.5 2.5s4.5-1 4.5-2.5"/>
+                    <g class="hanukkah-flames"></g>
+                </svg>
+            </div>
+
+            <h2 id="stats-title" class="text-lg font-extrabold text-slate-100">Estadísticas</h2>
+
+            <!-- Insignia secreta Triángulo de Jerusalén -->
+            <div id="jerusalem-badge" class="hidden mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[11px] font-bold">
+                <span>✡️</span>
+                <span>Insignia: Triángulo de Jerusalén</span>
+            </div>
+
+            <!-- Respuesta revelada al terminar -->
+            <div id="answer-reveal" class="hidden mt-3 p-3 rounded-xl bg-slate-950/80 border border-slate-800 transition-all">
+                <p class="text-[11px] uppercase tracking-wider font-semibold text-slate-400">El país era</p>
+                <p id="answer-country" class="text-base font-extrabold text-amber-300 mt-0.5">—</p>
+                <p id="answer-detail" class="text-xs text-slate-400 mt-0.5">—</p>
+            </div>
+
+            <!-- 4 Métricas estilo Wordle -->
+            <div class="grid grid-cols-4 gap-2 my-4">
+                <div class="bg-slate-950/70 rounded-xl p-2 border border-slate-800">
+                    <div id="stat-played" class="text-xl font-extrabold text-slate-100">0</div>
+                    <div class="text-[10px] text-slate-400 font-medium">Jugadas</div>
+                </div>
+                <div class="bg-slate-950/70 rounded-xl p-2 border border-slate-800">
+                    <div id="stat-winpct" class="text-xl font-extrabold text-slate-100">0%</div>
+                    <div class="text-[10px] text-slate-400 font-medium">Victorias</div>
+                </div>
+                <div class="bg-slate-950/70 rounded-xl p-2 border border-slate-800">
+                    <div id="stat-streak" class="text-xl font-extrabold text-slate-100">0</div>
+                    <div class="text-[10px] text-slate-400 font-medium">Racha</div>
+                </div>
+                <div class="bg-slate-950/70 rounded-xl p-2 border border-slate-800">
+                    <div id="stat-maxstreak" class="text-xl font-extrabold text-slate-100">0</div>
+                    <div class="text-[10px] text-slate-400 font-medium">Máxima</div>
+                </div>
+            </div>
+
+            <!-- Cuenta atrás + Compartir -->
+            <div class="border-t border-slate-800 pt-4 flex items-center justify-between gap-3">
+                <div class="text-left">
+                    <p class="text-[10px] uppercase tracking-wider font-bold text-slate-500">Siguiente reto</p>
+                    <p id="countdown" class="text-base font-extrabold tabular-nums text-slate-200">00:00:00</p>
+                </div>
+
+                <button id="btn-share" class="hidden flex-1 h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-sm flex items-center justify-center gap-2 transition-all duration-200 shadow-md cursor-pointer">
+                    <span>Compartir</span>
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * BASE DE DATOS DE LOS 197 ESTADOS RECONOCIDOS POR ESTADOS UNIDOS
+         * (193 miembros de la ONU + Ciudad del Vaticano, Palestina, Kosovo y Taiwán)
+         * Campos: [Nombre en español, Sinagogas estimadas, Latitud, Longitud]
+         */
+        const COUNTRIES_RAW = [
+            ["Afganistán", 1, 33.94, 67.71],
+            ["Albania", 2, 41.15, 20.17],
+            ["Alemania", 135, 51.17, 10.45],
+            ["Andorra", 1, 42.55, 1.60],
+            ["Angola", 1, -11.20, 17.87],
+            ["Antigua y Barbuda", 0, 17.06, -61.80],
+            ["Arabia Saudita", 0, 23.89, 45.08],
+            ["Argelia", 0, 28.03, 1.66],
+            ["Argentina", 110, -38.42, -63.62],
+            ["Armenia", 2, 40.07, 45.04],
+            ["Australia", 92, -25.27, 133.78],
+            ["Austria", 16, 47.52, 14.55],
+            ["Azerbaiyán", 7, 40.14, 47.58],
+            ["Bahamas", 1, 25.03, -77.40],
+            ["Bangladés", 0, 23.68, 90.36],
+            ["Barbados", 2, 13.19, -59.54],
+            ["Baréin", 1, 26.07, 50.56],
+            ["Bélgica", 45, 50.50, 4.47],
+            ["Belice", 1, 17.19, -88.50],
+            ["Benín", 0, 9.31, 2.32],
+            ["Bielorrusia", 18, 53.71, 27.95],
+            ["Birmania", 1, 21.91, 95.96],
+            ["Bolivia", 3, -16.29, -63.59],
+            ["Bosnia y Herzegovina", 4, 43.92, 17.68],
+            ["Botsuana", 1, -22.33, 24.68],
+            ["Brasil", 120, -14.24, -51.93],
+            ["Brunéi", 0, 4.54, 114.73],
+            ["Bulgaria", 5, 42.73, 25.49],
+            ["Burkina Faso", 0, 12.24, -1.56],
+            ["Burundi", 0, -3.37, 29.92],
+            ["Bután", 0, 27.51, 90.43],
+            ["Cabo Verde", 0, 16.00, -24.01],
+            ["Camboya", 1, 12.57, 104.99],
+            ["Camerún", 1, 7.37, 12.35],
+            ["Canadá", 320, 56.13, -106.35],
+            ["Catar", 0, 25.35, 51.18],
+            ["Chad", 0, 15.45, 18.73],
+            ["Chile", 22, -35.68, -71.54],
+            ["China", 12, 35.86, 104.20],
+            ["Chipre", 6, 35.13, 33.43],
+            ["Ciudad del Vaticano", 0, 41.90, 12.45],
+            ["Colombia", 14, 4.57, -74.30],
+            ["Comoras", 0, -11.88, 43.87],
+            ["Corea del Norte", 0, 40.34, 127.51],
+            ["Corea del Sur", 2, 35.91, 127.77],
+            ["Costa de Marfil", 1, 7.54, -5.55],
+            ["Costa Rica", 4, 9.75, -83.75],
+            ["Croacia", 9, 45.10, 15.20],
+            ["Cuba", 5, 21.52, -77.78],
+            ["Dinamarca", 4, 56.26, 9.50],
+            ["Dominica", 0, 15.41, -61.37],
+            ["Ecuador", 3, -1.83, -78.18],
+            ["Egipto", 14, 26.82, 30.80],
+            ["El Salvador", 1, 13.79, -88.90],
+            ["Emiratos Árabes Unidos", 4, 23.42, 53.85],
+            ["Eritrea", 1, 15.18, 39.78],
+            ["Eslovaquia", 12, 48.67, 19.70],
+            ["Eslovenia", 2, 46.15, 14.99],
+            ["España", 36, 40.46, -3.75],
+            ["Estados Unidos", 3750, 39.83, -98.58],
+            ["Estonia", 3, 58.60, 25.01],
+            ["Esuatini", 0, -26.52, 31.47],
+            ["Etiopía", 4, 9.15, 40.49],
+            ["Filipinas", 3, 12.88, 121.77],
+            ["Finlandia", 2, 61.92, 25.75],
+            ["Fiyi", 1, -16.58, 179.41],
+            ["Francia", 510, 46.23, 2.21],
+            ["Gabón", 0, -0.80, 11.61],
+            ["Gambia", 0, 13.44, -15.31],
+            ["Georgia", 16, 42.32, 43.36],
+            ["Ghana", 2, 7.95, -1.02],
+            ["Granada", 0, 12.26, -61.60],
+            ["Grecia", 11, 39.07, 21.82],
+            ["Guatemala", 3, 15.78, -90.23],
+            ["Guinea", 0, 9.95, -9.70],
+            ["Guinea-Bisáu", 0, 11.80, -15.18],
+            ["Guinea Ecuatorial", 0, 1.65, 10.27],
+            ["Guyana", 0, 4.86, -58.93],
+            ["Haití", 1, 18.97, -72.29],
+            ["Honduras", 2, 15.20, -86.24],
+            ["Hungría", 42, 47.16, 19.50],
+            ["India", 34, 20.59, 78.96],
+            ["Indonesia", 2, -0.79, 113.92],
+            ["Irak", 1, 33.22, 43.68],
+            ["Irán", 28, 32.43, 53.69],
+            ["Irlanda", 4, 53.41, -8.24],
+            ["Islandia", 1, 64.96, -19.02],
+            ["Islas Marshall", 0, 7.13, 171.18],
+            ["Islas Salomón", 0, -9.65, 160.16],
+            ["Israel", 12500, 31.05, 34.85],
+            ["Italia", 48, 41.87, 12.57],
+            ["Jamaica", 1, 18.11, -77.30],
+            ["Japón", 5, 36.20, 138.25],
+            ["Jordania", 0, 30.59, 36.24],
+            ["Kazajistán", 8, 48.02, 66.92],
+            ["Kenia", 1, -0.02, 37.91],
+            ["Kirguistán", 1, 41.20, 74.77],
+            ["Kiribati", 0, -3.37, -168.73],
+            ["Kosovo", 1, 42.60, 20.90],
+            ["Kuwait", 0, 29.31, 47.48],
+            ["Laos", 1, 19.86, 102.50],
+            ["Lesoto", 0, -29.61, 28.23],
+            ["Letonia", 4, 56.88, 24.60],
+            ["Líbano", 2, 33.85, 35.86],
+            ["Liberia", 0, 6.43, -9.43],
+            ["Libia", 0, 26.34, 17.23],
+            ["Liechtenstein", 0, 47.17, 9.56],
+            ["Lituania", 6, 55.17, 23.88],
+            ["Luxemburgo", 2, 49.82, 6.13],
+            ["Macedonia del Norte", 1, 41.61, 21.75],
+            ["Madagascar", 1, -18.77, 46.87],
+            ["Malasia", 1, 4.21, 101.98],
+            ["Malaui", 0, -13.25, 34.30],
+            ["Maldivas", 0, 3.20, 73.22],
+            ["Malí", 0, 17.57, -4.00],
+            ["Malta", 1, 35.94, 14.38],
+            ["Marruecos", 28, 31.79, -7.09],
+            ["Mauricio", 1, -20.35, 57.55],
+            ["Mauritania", 0, 21.01, -10.94],
+            ["México", 48, 23.63, -102.55],
+            ["Micronesia", 0, 7.43, 150.55],
+            ["Moldavia", 11, 47.41, 28.37],
+            ["Mónaco", 1, 43.75, 7.41],
+            ["Mongolia", 0, 46.86, 103.85],
+            ["Montenegro", 1, 42.71, 19.37],
+            ["Mozambique", 1, -18.67, 35.53],
+            ["Namibia", 2, -22.96, 18.49],
+            ["Nauru", 0, -0.52, 166.93],
+            ["Nepal", 1, 28.39, 84.12],
+            ["Nicaragua", 1, 12.87, -85.21],
+            ["Níger", 0, 17.61, 8.08],
+            ["Nigeria", 3, 9.08, 8.68],
+            ["Noruega", 2, 60.47, 8.47],
+            ["Nueva Zelanda", 7, -40.90, 174.89],
+            ["Omán", 0, 21.51, 55.92],
+            ["Países Bajos", 52, 52.13, 5.29],
+            ["Pakistán", 1, 30.38, 69.35],
+            ["Palaos", 0, 7.51, 134.58],
+            ["Palestina", 0, 31.95, 35.23],
+            ["Panamá", 11, 8.54, -80.78],
+            ["Papúa Nueva Guinea", 0, -6.31, 143.96],
+            ["Paraguay", 3, -23.44, -58.44],
+            ["Perú", 6, -9.19, -75.02],
+            ["Polonia", 28, 51.92, 19.15],
+            ["Portugal", 6, 39.40, -8.22],
+            ["Reino Unido", 455, 55.38, -3.44],
+            ["República Centroafricana", 0, 6.61, 20.94],
+            ["República Checa", 18, 49.82, 15.47],
+            ["República del Congo", 0, -0.23, 15.83],
+            ["República Democrática del Congo", 1, -4.04, 21.76],
+            ["República Dominicana", 3, 18.74, -70.16],
+            ["Ruanda", 1, -1.94, 29.87],
+            ["Rumania", 38, 45.94, 24.97],
+            ["Rusia", 145, 61.52, 105.32],
+            ["Samoa", 0, -13.76, -172.10],
+            ["San Cristóbal y Nieves", 0, 17.36, -62.78],
+            ["San Marino", 0, 43.94, 12.46],
+            ["San Vicente y las Granadinas", 0, 12.98, -61.29],
+            ["Santa Lucía", 0, 13.91, -60.98],
+            ["Santo Tomé y Príncipe", 0, 0.19, 6.61],
+            ["Senegal", 0, 14.50, -14.45],
+            ["Serbia", 4, 44.02, 21.01],
+            ["Seychelles", 0, -4.68, 55.49],
+            ["Sierra Leona", 0, 8.46, -11.78],
+            ["Singapur", 3, 1.35, 103.82],
+            ["Siria", 2, 34.80, 39.00],
+            ["Somalia", 0, 5.15, 46.20],
+            ["Sri Lanka", 1, 7.87, 80.77],
+            ["Sudáfrica", 78, -30.56, 22.94],
+            ["Sudán", 0, 12.86, 30.22],
+            ["Sudán del Sur", 0, 6.88, 31.31],
+            ["Suecia", 9, 60.13, 18.64],
+            ["Suiza", 34, 46.82, 8.23],
+            ["Surinam", 2, 3.92, -56.03],
+            ["Tailandia", 6, 15.87, 100.99],
+            ["Taiwán", 2, 23.70, 120.96],
+            ["Tanzania", 1, -6.37, 34.89],
+            ["Tayikistán", 1, 38.86, 71.28],
+            ["Timor Oriental", 0, -8.87, 125.73],
+            ["Togo", 0, 8.62, 0.82],
+            ["Tonga", 0, -21.18, -175.20],
+            ["Trinidad y Tobago", 0, 10.69, -61.22],
+            ["Túnez", 12, 33.89, 9.54],
+            ["Turkmenistán", 0, 38.97, 59.56],
+            ["Turquía", 38, 38.96, 35.24],
+            ["Tuvalu", 0, -7.11, 177.65],
+            ["Ucrania", 130, 48.38, 31.17],
+            ["Uganda", 5, 1.37, 32.29],
+            ["Uruguay", 18, -32.52, -55.77],
+            ["Uzbekistán", 11, 41.38, 64.59],
+            ["Vanuatu", 0, -15.38, 166.96],
+            ["Venezuela", 15, 6.42, -66.59],
+            ["Vietnam", 2, 14.06, 108.28],
+            ["Yemen", 0, 15.55, 48.52],
+            ["Yibuti", 0, 11.83, 42.59],
+            ["Zambia", 1, -13.13, 27.85],
+            ["Zimbabue", 2, -19.02, 29.15]
+        ];
+
+        const COUNTRIES = COUNTRIES_RAW.map(([name, synagogues, lat, lon]) => ({
+            name,
+            synagogues,
+            lat,
+            lon
+        }));
+
+        const TARGET_POOL = COUNTRIES.filter(c => c.synagogues >= 2);
+
+        const MAX_ATTEMPTS = 5;
+        const EPOCH_DATE = new Date(2025, 0, 1);
+
+        let isPracticeMode = false;
+        let dailyChallengeNum = 1;
+        let targetCountry = null;
+        let guesses = [];
+        let gameOver = false;
+        let won = false;
+        let selectedDropdownIndex = -1;
+
+        let mapSvg = null;
+        let mapZoomGroup = null;
+        let mapMarkersGroup = null;
+        let mapLabelsGroup = null;
+        let mapProjection = null;
+        let mapZoomBehavior = null;
+        let selectedMapCountryName = null;
+
+        let stats = {
+            played: 0,
+            wins: 0,
+            streak: 0,
+            maxStreak: 0,
+            lastDailyNumber: -1,
+            jerusalemTriangleUnlocked: false,
+            badges: {
+                jerusalem: false,
+                hanukkah: false,
+                shabbat: false,
+                vatican: false,
+                mazel: false,
+                hava: false,
+                kotel: false,
+                bigyahu: false,
+                gelt: false,
+                goyim: false,
+                master: false
+            }
+        };
+
+        const BADGE_CATALOG = [
+            { id: 'jerusalem', icon: '✡️', label: 'Triángulo de Jerusalén' },
+            { id: 'hanukkah', icon: '🕎', label: 'Janucá 9/9' },
+            { id: 'shabbat', icon: '🕯️', label: 'Shabat Shalom' },
+            { id: 'vatican', icon: '✝️', label: 'INRI' },
+            { id: 'mazel', icon: '🥂', label: 'Mazel Tov' },
+            { id: 'hava', icon: '🎶', label: 'Hava Nagila' },
+            { id: 'kotel', icon: '🧱', label: 'Muro de las Lamentaciones' },
+            { id: 'bigyahu', icon: '🕶️', label: 'Big Yahu' },
+            { id: 'gelt', icon: '🪙', label: 'Gelt / Shekel' },
+            { id: 'goyim', icon: '🐄', label: 'Goy / Goyim' },
+            { id: 'master', icon: '👑', label: 'Gran Sabio de Sión' }
+        ];
+
+        function checkMasterBadge() {
+            if (!stats.badges || stats.badges.master) return;
+            const requiredIds = BADGE_CATALOG.filter(b => b.id !== 'master').map(b => b.id);
+            const hasAll = requiredIds.every(id => Boolean(stats.badges[id]));
+            if (hasAll) {
+                stats.badges.master = true;
+                saveStats();
+                renderTopBadges();
+                setTimeout(() => {
+                    triggerStarRain();
+                    playVictorySound();
+                    showToast('👑 ¡LEYENDA COMPLETA! Insignia desbloqueada: Gran Sabio de Sión', 5000);
+                }, 650);
+            }
+        }
+
+        function unlockBadge(badgeId) {
+            if (!stats.badges) stats.badges = {};
+            if (stats.badges[badgeId]) return;
+            stats.badges[badgeId] = true;
+            if (badgeId === 'jerusalem') stats.jerusalemTriangleUnlocked = true;
+            saveStats();
+            renderTopBadges();
+            if (badgeId !== 'master') {
+                checkMasterBadge();
+            }
+        }
+
+        function renderTopBadges() {
+            const bar = document.getElementById('top-badges-bar');
+            const list = document.getElementById('top-badges-list');
+            if (!bar || !list) return;
+
+            if (stats.jerusalemTriangleUnlocked && stats.badges) {
+                stats.badges.jerusalem = true;
+            }
+
+            const unlocked = BADGE_CATALOG.filter(b => stats.badges && stats.badges[b.id]);
+            if (unlocked.length === 0) {
+                bar.classList.add('hidden');
+                return;
+            }
+
+            list.innerHTML = unlocked.map(b => {
+                const isMaster = b.id === 'master';
+                const badgeStyle = isMaster
+                    ? 'bg-gradient-to-r from-amber-500/30 via-yellow-400/30 to-amber-500/30 border-amber-300 text-amber-200 ring-1 ring-amber-400/50'
+                    : 'bg-amber-400/15 border-amber-400/35 text-amber-300';
+                return `
+                    <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border ${badgeStyle} text-[10px] sm:text-[11px] font-bold shadow-xs">
+                        <span>${b.icon}</span>
+                        <span>${b.label}</span>
+                    </span>
+                `;
+            }).join('');
+            bar.classList.remove('hidden');
+        }
+
+        /**
+         * UTILIDADES DE NORMALIZACIÓN, FECHA Y GEOLOCALIZACIÓN
+         */
+        function normalize(str) {
+            return str
+                .toLowerCase()
+                .normalize("NFD")
+                .replace(/[\u0300-\u036f]/g, "")
+                .trim();
+        }
+
+        function getTodayKey() {
+            const now = new Date();
+            const y = now.getFullYear();
+            const m = String(now.getMonth() + 1).padStart(2, '0');
+            const d = String(now.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+
+        function getDailyNumber() {
+            const now = new Date();
+            const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+            const diffDays = Math.floor((todayMidnight - EPOCH_DATE) / (1000 * 60 * 60 * 24));
+            return Math.max(1, diffDays + 1);
+        }
+
+        function getDailyTarget(challengeNum) {
+            let hash = (challengeNum * 2654435761) >>> 0;
+            const index = hash % TARGET_POOL.length;
+            return TARGET_POOL[index];
+        }
+
+        function calculateDistanceKm(lat1, lon1, lat2, lon2) {
+            const R = 6371;
+            const toRad = deg => (deg * Math.PI) / 180;
+            const dLat = toRad(lat2 - lat1);
+            const dLon = toRad(lon2 - lon1);
+            const a =
+                Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+                Math.sin(dLon / 2) * Math.sin(dLon / 2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            return Math.round(R * c);
+        }
+
+        function calculateBearingArrow(lat1, lon1, lat2, lon2) {
+            // Calcular el ángulo visual en línea recta sobre el mapa (lon en eje X, lat en eje Y)
+            const dLat = lat2 - lat1;
+            const dLon = lon2 - lon1;
+            // 0° = Este (derecha), 90° = Norte (arriba), ±180° = Oeste (izquierda), -90° = Sur (abajo)
+            const angle = (Math.atan2(dLat, dLon) * 180) / Math.PI;
+
+            if (angle >= -22.5 && angle < 22.5) return 'E';
+            if (angle >= 22.5 && angle < 67.5) return 'NE';
+            if (angle >= 67.5 && angle < 112.5) return 'N';
+            if (angle >= 112.5 && angle < 157.5) return 'NW';
+            if (angle >= 157.5 || angle < -157.5) return 'W';
+            if (angle >= -157.5 && angle < -112.5) return 'SW';
+            if (angle >= -112.5 && angle < -67.5) return 'S';
+            return 'SE';
+        }
+
+        function getDirectionSvg(dir) {
+            const rotations = {
+                'N': 0,
+                'NE': 45,
+                'E': 90,
+                'SE': 135,
+                'S': 180,
+                'SW': 225,
+                'W': 270,
+                'NW': 315
+            };
+            const deg = rotations[dir] ?? 0;
+            return `<svg class="w-4 h-4 transition-transform" style="transform: rotate(${deg}deg)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>`;
+        }
+
+        function getDirectionEmoji(dir) {
+            const emojis = {
+                'N': '⬆️',
+                'NE': '↗️',
+                'E': '➡️',
+                'SE': '↘️',
+                'S': '⬇️',
+                'SW': '↙️',
+                'W': '⬅️',
+                'NW': '↖️'
+            };
+            return emojis[dir] || '🧭';
+        }
+
+        /**
+         * MAPA VECTORIAL INTERACTIVO (D3 + TOPOJSON CON FRONTERAS REALES, ZOOM Y ARRASTRE)
+         */
+        const WORLD_ATLAS_TO_ES = {
+            "Afghanistan": "Afganistán", "Albania": "Albania", "Germany": "Alemania", "Andorra": "Andorra",
+            "Angola": "Angola", "Antigua and Barb.": "Antigua y Barbuda", "Saudi Arabia": "Arabia Saudita",
+            "Algeria": "Argelia", "Argentina": "Argentina", "Armenia": "Armenia", "Australia": "Australia",
+            "Austria": "Austria", "Azerbaijan": "Azerbaiyán", "Bahamas": "Bahamas", "Bangladesh": "Bangladés",
+            "Barbados": "Barbados", "Bahrain": "Baréin", "Belgium": "Bélgica", "Belize": "Belice",
+            "Benin": "Benín", "Belarus": "Bielorrusia", "Myanmar": "Birmania", "Bolivia": "Bolivia",
+            "Bosnia and Herz.": "Bosnia y Herzegovina", "Botswana": "Botsuana", "Brazil": "Brasil",
+            "Brunei": "Brunéi", "Bulgaria": "Bulgaria", "Burkina Faso": "Burkina Faso", "Burundi": "Burundi",
+            "Bhutan": "Bután", "Cabo Verde": "Cabo Verde", "Cambodia": "Camboya", "Cameroon": "Camerún",
+            "Canada": "Canadá", "Qatar": "Catar", "Chad": "Chad", "Chile": "Chile", "China": "China",
+            "Cyprus": "Chipre", "Vatican": "Ciudad del Vaticano", "Colombia": "Colombia", "Comoros": "Comoras",
+            "North Korea": "Corea del Norte", "South Korea": "Corea del Sur", "Côte d'Ivoire": "Costa de Marfil",
+            "Costa Rica": "Costa Rica", "Croatia": "Croacia", "Cuba": "Cuba", "Denmark": "Dinamarca",
+            "Dominica": "Dominica", "Ecuador": "Ecuador", "Egypt": "Egipto", "El Salvador": "El Salvador",
+            "United Arab Emirates": "Emiratos Árabes Unidos", "Eritrea": "Eritrea", "Slovakia": "Eslovaquia",
+            "Slovenia": "Eslovenia", "Spain": "España", "United States of America": "Estados Unidos",
+            "Estonia": "Estonia", "eSwatini": "Esuatini", "Ethiopia": "Etiopía", "Philippines": "Filipinas",
+            "Finland": "Finlandia", "Fiji": "Fiyi", "France": "Francia", "Gabon": "Gabón", "Gambia": "Gambia",
+            "Georgia": "Georgia", "Ghana": "Ghana", "Grenada": "Granada", "Greece": "Grecia",
+            "Guatemala": "Guatemala", "Guinea": "Guinea", "Guinea-Bissau": "Guinea-Bisáu",
+            "Eq. Guinea": "Guinea Ecuatorial", "Guyana": "Guyana", "Haiti": "Haití", "Honduras": "Honduras",
+            "Hungary": "Hungría", "India": "India", "Indonesia": "Indonesia", "Iraq": "Irak", "Iran": "Irán",
+            "Ireland": "Irlanda", "Iceland": "Islandia", "Marshall Is.": "Islas Marshall",
+            "Solomon Is.": "Islas Salomón", "Israel": "Israel", "Italy": "Italia", "Jamaica": "Jamaica",
+            "Japan": "Japón", "Jordan": "Jordania", "Kazakhstan": "Kazajistán", "Kenya": "Kenia",
+            "Kyrgyzstan": "Kirguistán", "Kiribati": "Kiribati", "Kosovo": "Kosovo", "Kuwait": "Kuwait",
+            "Laos": "Laos", "Lesotho": "Lesoto", "Latvia": "Letonia", "Lebanon": "Líbano", "Liberia": "Liberia",
+            "Libya": "Libia", "Liechtenstein": "Liechtenstein", "Lithuania": "Lituania",
+            "Luxembourg": "Luxemburgo", "Macedonia": "Macedonia del Norte", "North Macedonia": "Macedonia del Norte",
+            "Madagascar": "Madagascar", "Malaysia": "Malasia", "Malawi": "Malaui", "Maldives": "Maldivas",
+            "Mali": "Malí", "Malta": "Malta", "Morocco": "Marruecos", "Mauritius": "Mauricio",
+            "Mauritania": "Mauritania", "Mexico": "México", "Micronesia": "Micronesia", "Moldova": "Moldavia",
+            "Monaco": "Mónaco", "Mongolia": "Mongolia", "Montenegro": "Montenegro", "Mozambique": "Mozambique",
+            "Namibia": "Namibia", "Nauru": "Nauru", "Nepal": "Nepal", "Nicaragua": "Nicaragua", "Niger": "Níger",
+            "Nigeria": "Nigeria", "Norway": "Noruega", "New Zealand": "Nueva Zelanda", "Oman": "Omán",
+            "Netherlands": "Países Bajos", "Pakistan": "Pakistán", "Palau": "Palaos", "Palestine": "Palestina",
+            "Panama": "Panamá", "Papua New Guinea": "Papúa Nueva Guinea", "Paraguay": "Paraguay",
+            "Peru": "Perú", "Poland": "Polonia", "Portugal": "Portugal", "United Kingdom": "Reino Unido",
+            "Central African Rep.": "República Centroafricana", "Czechia": "República Checa",
+            "Congo": "República del Congo", "Dem. Rep. Congo": "República Democrática del Congo",
+            "Dominican Rep.": "República Dominicana", "Rwanda": "Ruanda", "Romania": "Rumania",
+            "Russia": "Rusia", "Samoa": "Samoa", "St. Kitts and Nevis": "San Cristóbal y Nieves",
+            "San Marino": "San Marino", "St. Vin. and Gren.": "San Vicente y las Granadinas",
+            "Saint Lucia": "Santa Lucía", "São Tomé and Principe": "Santo Tomé y Príncipe",
+            "Senegal": "Senegal", "Serbia": "Serbia", "Seychelles": "Seychelles", "Sierra Leone": "Sierra Leona",
+            "Singapore": "Singapur", "Syria": "Siria", "Somalia": "Somalia", "Sri Lanka": "Sri Lanka",
+            "South Africa": "Sudáfrica", "Sudan": "Sudán", "S. Sudan": "Sudán del Sur", "Sweden": "Suecia",
+            "Switzerland": "Suiza", "Suriname": "Surinam", "Thailand": "Tailandia", "Taiwan": "Taiwán",
+            "Tanzania": "Tanzania", "Tajikistan": "Tayikistán", "Timor-Leste": "Timor Oriental",
+            "Togo": "Togo", "Tonga": "Tonga", "Trinidad and Tobago": "Trinidad y Tobago", "Tunisia": "Túnez",
+            "Turkmenistan": "Turkmenistán", "Turkey": "Turquía", "Tuvalu": "Tuvalu", "Ukraine": "Ucrania",
+            "Uganda": "Uganda", "Uruguay": "Uruguay", "Uzbekistan": "Uzbekistán", "Vanuatu": "Vanuatu",
+            "Venezuela": "Venezuela", "Vietnam": "Vietnam", "Yemen": "Yemen", "Djibouti": "Yibuti",
+            "Zambia": "Zambia", "Zimbabwe": "Zimbabue"
+        };
+
+        function resolveCountryNameFromFeature(feature, pathGenerator) {
+            const rawName = feature?.properties?.name || "";
+            if (WORLD_ATLAS_TO_ES[rawName]) {
+                return WORLD_ATLAS_TO_ES[rawName];
+            }
+            // Respaldo por cercanía geográfica al centroide si no está en el diccionario
+            if (mapProjection && pathGenerator) {
+                const centroid = pathGenerator.centroid(feature);
+                if (centroid && !isNaN(centroid[0]) && !isNaN(centroid[1])) {
+                    const coords = mapProjection.invert(centroid);
+                    if (coords) {
+                        const [lon, lat] = coords;
+                        let closest = null;
+                        let minDist = Infinity;
+                        for (const c of COUNTRIES) {
+                            const d = calculateDistanceKm(lat, lon, c.lat, c.lon);
+                            if (d < minDist) {
+                                minDist = d;
+                                closest = c.name;
+                            }
+                        }
+                        if (closest && minDist < 1200) return closest;
+                    }
+                }
+            }
+            return rawName || "Territorio";
+        }
+
+        function hideMapCountryPill() {
+            const pill = document.getElementById('map-country-pill');
+            if (pill) pill.classList.add('hidden');
+            selectedMapCountryName = null;
+            if (mapZoomGroup) {
+                mapZoomGroup.selectAll('.country-border').classed('is-selected', false);
+            }
+        }
+
+        async function initInteractiveMap() {
+            const svgEl = document.getElementById('vector-map-svg');
+            const loadingEl = document.getElementById('map-loading');
+            if (!svgEl || typeof d3 === 'undefined') return;
+
+            const width = 800;
+            const height = 420;
+
+            mapSvg = d3.select(svgEl)
+                .attr('viewBox', `0 0 ${width} ${height}`)
+                .attr('preserveAspectRatio', 'xMidYMid slice');
+
+            mapProjection = d3.geoNaturalEarth1()
+                .scale(152)
+                .translate([width / 2, height / 2 + 18]);
+
+            const pathGenerator = d3.geoPath().projection(mapProjection);
+
+            mapZoomGroup = mapSvg.append('g').attr('class', 'zoom-layer');
+
+            // Cuadrícula de meridianos y paralelos
+            const graticule = d3.geoGraticule10();
+            mapZoomGroup.append('path')
+                .datum(graticule)
+                .attr('class', 'graticule-line')
+                .attr('d', pathGenerator);
+
+            const countriesGroup = mapZoomGroup.append('g').attr('class', 'countries-layer');
+            mapMarkersGroup = mapZoomGroup.append('g').attr('class', 'markers-layer');
+
+            // Capa de etiquetas fija (fuera de zoomGroup para que el zoom nunca cambie su tamaño)
+            mapLabelsGroup = mapSvg.append('g')
+                .attr('class', 'labels-layer')
+                .style('pointer-events', 'none');
+
+            // Configurar Zoom y Arrastre (ratón y gestos táctiles en móvil)
+            mapZoomBehavior = d3.zoom()
+                .scaleExtent([1, 10])
+                .translateExtent([[-120, -60], [width + 120, height + 60]])
+                .on('zoom', (event) => {
+                    const { transform } = event;
+                    mapZoomGroup.attr('transform', transform);
+                    // Mantener el grosor de las fronteras y el tamaño visual de pines/etiquetas constantes al hacer zoom
+                    countriesGroup.selectAll('path').style('stroke-width', `${0.45 / transform.k}px`);
+                    renderMap(-1, transform);
+                });
+
+            mapSvg.call(mapZoomBehavior);
+
+            // Al tocar el océano, ocultar la etiqueta del país seleccionado
+            mapSvg.on('click', (event) => {
+                if (event.target === svgEl) {
+                    hideMapCountryPill();
+                }
+            });
+
+            // Botón rápido para probar el país tocado en el mapa
+            document.getElementById('btn-use-map-country').addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (!selectedMapCountryName) return;
+                const nameToTest = selectedMapCountryName;
+                hideMapCountryPill();
+                if (!gameOver) {
+                    submitGuess(nameToTest);
+                }
+            });
+
+            // Botones +, - y Centrar
+            document.getElementById('btn-zoom-in').addEventListener('click', () => {
+                mapSvg.transition().duration(250).call(mapZoomBehavior.scaleBy, 1.6);
+            });
+
+            document.getElementById('btn-zoom-out').addEventListener('click', () => {
+                mapSvg.transition().duration(250).call(mapZoomBehavior.scaleBy, 0.625);
+            });
+
+            document.getElementById('btn-reset-map').addEventListener('click', () => {
+                hideMapCountryPill();
+                mapSvg.transition().duration(450).call(mapZoomBehavior.transform, d3.zoomIdentity);
+            });
+
+            // Cargar fronteras mundiales de alta calidad desde jsDelivr
+            const atlasUrls = [
+                'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json',
+                'https://unpkg.com/world-atlas@2.0.2/countries-110m.json'
+            ];
+
+            let loaded = false;
+            for (const url of atlasUrls) {
+                try {
+                    const response = await fetch(url);
+                    if (!response.ok) continue;
+                    const worldData = await response.json();
+                    const countriesGeo = topojson.feature(worldData, worldData.objects.countries);
+
+                    countriesGroup.selectAll('path')
+                        .data(countriesGeo.features)
+                        .enter()
+                        .append('path')
+                        .attr('class', 'country-border')
+                        .attr('d', pathGenerator)
+                        .on('click', function (event, d) {
+                            event.stopPropagation();
+                            const countryName = resolveCountryNameFromFeature(d, pathGenerator);
+                            selectedMapCountryName = countryName;
+
+                            countriesGroup.selectAll('path').classed('is-selected', false);
+                            d3.select(this).classed('is-selected', true);
+
+                            const pill = document.getElementById('map-country-pill');
+                            const nameEl = document.getElementById('map-selected-name');
+                            const useBtn = document.getElementById('btn-use-map-country');
+
+                            nameEl.textContent = countryName;
+                            const isKnownCountry = COUNTRIES.some(c => c.name === countryName);
+                            const alreadyTried = guesses.some(g => g.name === countryName);
+
+                            if (!gameOver && isKnownCountry && !alreadyTried) {
+                                useBtn.classList.remove('hidden');
+                            } else {
+                                useBtn.classList.add('hidden');
+                            }
+
+                            pill.classList.remove('hidden');
+                        });
+
+                    loaded = true;
+                    break;
+                } catch (e) {
+                    // Probar siguiente espejo si falla
+                }
+            }
+
+            if (loadingEl) {
+                loadingEl.style.opacity = '0';
+                setTimeout(() => loadingEl.remove(), 300);
+            }
+
+            if (loaded && guesses.length > 0) {
+                renderMap(-1);
+            }
+        }
+
+        function renderMap(animateLastIndex = -1, currentTransform = null) {
+            const hintLabel = document.getElementById('map-hint-label');
+            if (!mapMarkersGroup || !mapLabelsGroup || !mapProjection || !mapSvg) return;
+
+            const transform = currentTransform || d3.zoomTransform(mapSvg.node()) || d3.zoomIdentity;
+            const k = transform.k || 1;
+            mapMarkersGroup.selectAll('*').remove();
+            mapLabelsGroup.selectAll('*').remove();
+
+            if (guesses.length === 0) {
+                hintLabel.textContent = 'Toca un país o amplía para ver fronteras';
+                return;
+            }
+
+            const lastGuess = guesses[guesses.length - 1];
+            hintLabel.textContent = lastGuess.isCorrect
+                ? `Ubicación: ${lastGuess.name}`
+                : `${lastGuess.name} · ${lastGuess.distance.toLocaleString('es-ES')} km`;
+
+            const projectedGuesses = guesses.map(g => {
+                const [x, y] = mapProjection([g.lon, g.lat]);
+                return { ...g, x, y };
+            });
+
+            // Easter Egg #5: Triángulo de Jerusalén (Israel + Estados Unidos + Argentina)
+            const triedNames = new Set(guesses.map(g => g.name));
+            if (triedNames.has('Israel') && triedNames.has('Estados Unidos') && triedNames.has('Argentina')) {
+                const triCountries = ['Israel', 'Estados Unidos', 'Argentina'].map(name => {
+                    const c = COUNTRIES.find(item => item.name === name);
+                    return mapProjection([c.lon, c.lat]);
+                });
+
+                mapMarkersGroup.append('polygon')
+                    .attr('points', triCountries.map(p => p.join(',')).join(' '))
+                    .attr('fill', 'rgba(251, 191, 36, 0.16)')
+                    .attr('stroke', '#fbbf24')
+                    .attr('stroke-width', 2.2 / k)
+                    .attr('stroke-linejoin', 'round');
+
+                if (!stats.badges?.jerusalem && !stats.jerusalemTriangleUnlocked) {
+                    unlockBadge('jerusalem');
+                    playVictorySound();
+                    showToast('✡️ ¡Insignia desbloqueada: Triángulo de Jerusalén!', 3500);
+                }
+            }
+
+            // Línea punteada conectando intentos
+            if (projectedGuesses.length > 1) {
+                const lineData = projectedGuesses.map(p => [p.x, p.y]);
+                const lineGen = d3.line();
+                mapMarkersGroup.append('path')
+                    .datum(lineData)
+                    .attr('d', lineGen)
+                    .attr('fill', 'none')
+                    .attr('stroke', '#94a3b8')
+                    .attr('stroke-width', 1.6 / k)
+                    .attr('stroke-dasharray', `${4 / k},${4 / k}`)
+                    .attr('opacity', 0.75);
+            }
+
+            // Marcadores y etiquetas de cada país probado (etiquetas en capa fija para no escalar con el zoom)
+            projectedGuesses.forEach((g, idx) => {
+                const isLatestOrWin = idx === projectedGuesses.length - 1 || g.isCorrect;
+
+                let color = '#64748b'; // Gris (lejos)
+                if (g.isCorrect) color = '#10b981'; // Verde esmeralda (acierto)
+                else if (g.distance < 2500) color = '#fbbf24'; // Amarillo dorado (cerca)
+
+                const group = mapMarkersGroup.append('g')
+                    .attr('transform', `translate(${g.x}, ${g.y})`);
+
+                if (isLatestOrWin) {
+                    group.append('circle')
+                        .attr('r', (g.isCorrect ? 13 : 10) / k)
+                        .attr('fill', color)
+                        .attr('fill-opacity', 0.25);
+                }
+
+                group.append('circle')
+                    .attr('r', (isLatestOrWin ? 5 : 3.6) / k)
+                    .attr('fill', color)
+                    .attr('stroke', '#0f172a')
+                    .attr('stroke-width', 1.5 / k);
+
+                if (isLatestOrWin) {
+                    // Calcular posición en pantalla aplicando la transformación del zoom, pero manteniendo tamaño constante
+                    const screenX = transform.applyX(g.x);
+                    const screenY = transform.applyY(g.y) - 12;
+
+                    const labelGroup = mapLabelsGroup.append('g')
+                        .attr('transform', `translate(${screenX}, ${screenY})`);
+
+                    // Contorno oscuro de tamaño fijo para máxima legibilidad
+                    labelGroup.append('text')
+                        .attr('text-anchor', 'middle')
+                        .attr('font-size', '12px')
+                        .attr('font-weight', '800')
+                        .attr('stroke', '#0b0f17')
+                        .attr('stroke-width', '3.5px')
+                        .attr('stroke-linejoin', 'round')
+                        .text(g.name);
+
+                    labelGroup.append('text')
+                        .attr('text-anchor', 'middle')
+                        .attr('font-size', '12px')
+                        .attr('font-weight', '800')
+                        .attr('fill', '#f8fafc')
+                        .text(g.name);
+                }
+            });
+        }
+
+        /**
+         * RENDERIZADO DE INTERFAZ Y ANIMACIONES
+         */
+        function renderNumberTiles(num, isWin = false) {
+            const container = document.getElementById('number-tiles');
+            const padded = String(num).padStart(5, '0');
+            container.innerHTML = '';
+
+            let hasStartedDigits = false;
+            for (let i = 0; i < 5; i++) {
+                const char = padded[i];
+                if (char !== '0' || i === 4) hasStartedDigits = true;
+
+                const tile = document.createElement('div');
+                const delay = `${i * 75}ms`;
+
+                if (isWin) {
+                    tile.className = 'w-11 h-13 sm:w-12 sm:h-14 rounded-xl bg-emerald-600 border-2 border-emerald-400 text-white font-extrabold text-2xl sm:text-3xl flex items-center justify-center shadow-lg win-bounce';
+                } else if (hasStartedDigits) {
+                    tile.className = 'w-11 h-13 sm:w-12 sm:h-14 rounded-xl bg-slate-800/90 border-2 border-slate-600 text-slate-100 font-extrabold text-2xl sm:text-3xl flex items-center justify-center shadow-md tile-flip';
+                } else {
+                    tile.className = 'w-11 h-13 sm:w-12 sm:h-14 rounded-xl bg-slate-950/60 border border-slate-800 text-slate-600 font-bold text-2xl sm:text-3xl flex items-center justify-center tile-flip';
+                }
+
+                tile.style.animationDelay = delay;
+                tile.textContent = char;
+                container.appendChild(tile);
+            }
+        }
+
+        function renderBoard(animateLastIndex = -1) {
+            const boardEl = document.getElementById('board');
+            boardEl.innerHTML = '';
+
+            for (let i = 0; i < MAX_ATTEMPTS; i++) {
+                const guess = guesses[i];
+                const row = document.createElement('div');
+
+                if (guess) {
+                    let bgClass = 'bg-slate-800 text-slate-100 border-slate-700';
+                    let badgeBg = 'bg-slate-950/50 text-slate-200';
+
+                    if (guess.isCorrect) {
+                        bgClass = 'bg-emerald-600 text-white border-emerald-500';
+                        badgeBg = 'bg-emerald-900/40 text-white';
+                    } else if (guess.distance < 2500) {
+                        bgClass = 'bg-amber-400 text-slate-950 border-amber-300';
+                        badgeBg = 'bg-amber-950/15 text-slate-950';
+                    }
+
+                    const animClass = i === animateLastIndex ? 'row-reveal' : '';
+                    row.className = `h-12 px-3.5 rounded-xl border flex items-center justify-between gap-2 font-bold text-sm transition-colors duration-300 shadow-sm ${bgClass} ${animClass}`;
+
+                    const distanceText = guess.isCorrect
+                        ? '¡Exacto!'
+                        : `${guess.distance.toLocaleString('es-ES')} km`;
+
+                    const arrowHtml = guess.isCorrect ? '✓' : getDirectionSvg(guess.arrow);
+
+                    row.innerHTML = `
+                        <span class="truncate text-left flex-1">${guess.name}</span>
+                        <div class="flex items-center gap-2 shrink-0 text-xs font-extrabold">
+                            <span class="opacity-90 tabular-nums">${distanceText}</span>
+                            <span class="w-7 h-7 rounded-lg ${badgeBg} flex items-center justify-center text-sm">${arrowHtml}</span>
+                        </div>
+                    `;
+                } else {
+                    row.className = 'h-12 px-3.5 rounded-xl border border-slate-800/90 bg-slate-900/50 flex items-center justify-between text-xs text-slate-600 font-semibold transition-colors';
+                    row.innerHTML = `<span>Intento ${i + 1}</span><span>—</span>`;
+                }
+
+                boardEl.appendChild(row);
+            }
+        }
+
+        function updateUIState(animateLastGuess = false) {
+            const badge = document.getElementById('mode-badge');
+            badge.textContent = isPracticeMode
+                ? 'Modo Práctica'
+                : `Reto Diario #${dailyChallengeNum}`;
+
+            renderBoard(animateLastGuess ? guesses.length - 1 : -1);
+            renderMap(animateLastGuess ? guesses.length - 1 : -1);
+
+            const inputArea = document.getElementById('input-area');
+            const endgameBar = document.getElementById('endgame-bar');
+
+            if (gameOver) {
+                inputArea.classList.add('hidden');
+                endgameBar.classList.remove('hidden');
+            } else {
+                inputArea.classList.remove('hidden');
+                endgameBar.classList.add('hidden');
+            }
+        }
+
+        let toastTimer = null;
+        function showToast(message, durationMs = 2300) {
+            const toast = document.getElementById('toast');
+            const toastMsg = document.getElementById('toast-msg');
+            toastMsg.textContent = message;
+            toast.classList.remove('opacity-0', '-translate-y-2');
+            toast.classList.add('opacity-100', 'translate-y-0');
+
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toast.classList.add('opacity-0', '-translate-y-2');
+                toast.classList.remove('opacity-100', 'translate-y-0');
+            }, durationMs);
+        }
+
+        /**
+         * GESTIÓN DE MODALES CON TRANSICIÓN FLUIDA
+         */
+        function openModal(id) {
+            const modal = document.getElementById(id);
+            if (!modal) return;
+            modal.classList.add('is-open');
+        }
+
+        function closeModal(id) {
+            const modal = document.getElementById(id);
+            if (!modal) return;
+            modal.classList.remove('is-open');
+        }
+
+        /**
+         * PERSISTENCIA EN LOCALSTORAGE
+         */
+        function loadStats() {
+            try {
+                const saved = localStorage.getItem('sinagoguesser_stats_v2');
+                if (saved) {
+                    const parsed = JSON.parse(saved);
+                    stats = {
+                        ...stats,
+                        ...parsed,
+                        badges: { ...stats.badges, ...(parsed.badges || {}) }
+                    };
+                    if (stats.jerusalemTriangleUnlocked) {
+                        stats.badges.jerusalem = true;
+                    }
+                }
+            } catch (e) {}
+            renderTopBadges();
+        }
+
+        function saveStats() {
+            try {
+                localStorage.setItem('sinagoguesser_stats_v2', JSON.stringify(stats));
+            } catch (e) {}
+        }
+
+        function saveDailyState() {
+            if (isPracticeMode) return;
+            try {
+                const payload = {
+                    dateKey: getTodayKey(),
+                    challengeNum: dailyChallengeNum,
+                    guesses,
+                    gameOver,
+                    won
+                };
+                localStorage.setItem('sinagoguesser_daily_v2', JSON.stringify(payload));
+            } catch (e) {}
+        }
+
+        function loadDailyState() {
+            try {
+                const saved = localStorage.getItem('sinagoguesser_daily_v2');
+                if (!saved) return false;
+                const data = JSON.parse(saved);
+                if (data.dateKey === getTodayKey()) {
+                    guesses = data.guesses || [];
+                    gameOver = Boolean(data.gameOver);
+                    won = Boolean(data.won);
+                    return true;
+                }
+            } catch (e) {}
+            return false;
+        }
+
+        /**
+         * LÓGICA DEL JUEGO
+         */
+        function initDailyGame() {
+            isPracticeMode = false;
+            dailyChallengeNum = getDailyNumber();
+            targetCountry = getDailyTarget(dailyChallengeNum);
+            guesses = [];
+            gameOver = false;
+            won = false;
+
+            loadDailyState();
+            renderNumberTiles(targetCountry.synagogues, won);
+            updateUIState(false);
+
+            if (gameOver) {
+                setTimeout(() => openResultsModal(), 450);
+            } else if (stats.played === 0 && guesses.length === 0) {
+                setTimeout(() => openModal('modal-help'), 350);
+            }
+        }
+
+        function startPracticeGame() {
+            isPracticeMode = true;
+            let nextCountry = TARGET_POOL[Math.floor(Math.random() * TARGET_POOL.length)];
+            if (targetCountry && TARGET_POOL.length > 1) {
+                while (nextCountry.name === targetCountry.name) {
+                    nextCountry = TARGET_POOL[Math.floor(Math.random() * TARGET_POOL.length)];
+                }
+            }
+            targetCountry = nextCountry;
+            guesses = [];
+            gameOver = false;
+            won = false;
+
+            const input = document.getElementById('country-input');
+            input.value = '';
+            hideDropdown();
+            renderNumberTiles(targetCountry.synagogues, false);
+            updateUIState(false);
+            input.focus();
+        }
+
+        function submitGuess(rawName) {
+            if (gameOver) return;
+
+            const query = normalize(rawName);
+            if (!query) return;
+
+            const inputEl = document.getElementById('country-input');
+
+            // Easter Egg #1: "¡Mazel Tov!" o "¡Shalom!" sin gastar intento
+            if (query === 'mazel tov' || query === 'mazeltov' || query === 'shalom') {
+                inputEl.value = '';
+                hideDropdown();
+                triggerStarRain();
+                playVictorySound();
+                unlockBadge('mazel');
+                showToast(query.includes('shalom') ? '✡️ ¡Shalom Aleichem! Paz para ti' : '🥂 ¡Mazel Tov! ¡Lluvia de estrellas!', 3200);
+                return;
+            }
+
+            // Easter Egg: Muro de las Lamentaciones (papelitos blancos y fondo de piedra oscura)
+            if (query === 'muro' || query === 'muro de las lamentaciones' || query === 'kotel') {
+                inputEl.value = '';
+                hideDropdown();
+                activateKotelEasterEgg();
+                return;
+            }
+
+            // Easter Egg: Big Yahu / Netanyahu
+            if (query === 'netanyahu' || query === 'bibi' || query === 'big yahu' || query === 'bigyahu') {
+                inputEl.value = '';
+                hideDropdown();
+                activateBigYahuEasterEgg();
+                return;
+            }
+            // Easter Egg: Goy / Goyim (solo al escribirlo en el buscador, con referencia al ganado)
+            if (query === 'goy' || query === 'goyim') {
+                inputEl.value = '';
+                hideDropdown();
+                triggerCustomRain(['🐄', '🐂', '🌾', '🚜'], 24);
+                unlockBadge('goyim');
+                showToast('🐄 ¡Muuu! Aquí hay más ganado que sinagogas... Insignia Goyim desbloqueada', 4200);
+                return;
+            }
+
+            const matched = COUNTRIES.find(c => normalize(c.name) === query);
+
+            if (!matched) {
+                showToast('País no encontrado en la lista');
+                inputEl.classList.remove('shake-error');
+                void inputEl.offsetWidth;
+                inputEl.classList.add('shake-error');
+                return;
+            }
+
+            if (guesses.some(g => g.name === matched.name)) {
+                showToast('Ya probaste ese país');
+                inputEl.classList.remove('shake-error');
+                void inputEl.offsetWidth;
+                inputEl.classList.add('shake-error');
+                return;
+            }
+
+            const isCorrect = matched.name === targetCountry.name;
+            const distance = isCorrect
+                ? 0
+                : calculateDistanceKm(matched.lat, matched.lon, targetCountry.lat, targetCountry.lon);
+            const arrow = isCorrect
+                ? '✓'
+                : calculateBearingArrow(matched.lat, matched.lon, targetCountry.lat, targetCountry.lon);
+
+            guesses.push({
+                name: matched.name,
+                synagogues: matched.synagogues,
+                lat: matched.lat,
+                lon: matched.lon,
+                distance,
+                arrow,
+                isCorrect
+            });
+
+            inputEl.value = '';
+            hideDropdown();
+
+            // Easter Egg #6: Ciudad del Vaticano (INRI - Jesús Nazareno, Rey de los Judíos)
+            if (!isCorrect && matched.name === 'Ciudad del Vaticano') {
+                unlockBadge('vatican');
+                setTimeout(() => {
+                    showToast('✝️ 0 sinagogas aquí... ¡pero sí el hogar de Jesús Nazareno, Rey de los Judíos (INRI)!', 6500);
+                }, 350);
+            }
+
+            // Easter Egg diplomático: probar Israel e Irán seguidos activa a Big Yahu
+            if (guesses.length >= 2) {
+                const prevName = guesses[guesses.length - 2].name;
+                const currName = matched.name;
+                if ((prevName === 'Israel' && currName === 'Irán') || (prevName === 'Irán' && currName === 'Israel')) {
+                    setTimeout(() => activateBigYahuEasterEgg(), 400);
+                }
+            }
+
+            if (isCorrect) {
+                gameOver = true;
+                won = true;
+                playVictorySound();
+                renderNumberTiles(targetCountry.synagogues, true);
+                if (!isPracticeMode && stats.lastDailyNumber !== dailyChallengeNum) {
+                    stats.played += 1;
+                    stats.wins += 1;
+                    stats.streak = (stats.lastDailyNumber === dailyChallengeNum - 1) ? stats.streak + 1 : 1;
+                    stats.maxStreak = Math.max(stats.maxStreak, stats.streak);
+                    stats.lastDailyNumber = dailyChallengeNum;
+                    saveStats();
+                }
+            } else if (guesses.length >= MAX_ATTEMPTS) {
+                gameOver = true;
+                won = false;
+                playGameOverSound();
+                if (!isPracticeMode && stats.lastDailyNumber !== dailyChallengeNum) {
+                    stats.played += 1;
+                    stats.streak = 0;
+                    stats.lastDailyNumber = dailyChallengeNum;
+                    saveStats();
+                }
+            } else {
+                playErrorSound();
+            }
+
+            saveDailyState();
+            updateUIState(true);
+
+            if (gameOver) {
+                setTimeout(() => openResultsModal(), 750);
+            }
+        }
+
+        /**
+         * AUTOCOMPLETADO INTELIGENTE CON ANIMACIÓN
+         */
+        function hideDropdown() {
+            const list = document.getElementById('autocomplete-list');
+            list.classList.remove('is-visible');
+            setTimeout(() => {
+                if (!list.classList.contains('is-visible')) {
+                    list.classList.add('hidden');
+                }
+            }, 220);
+            selectedDropdownIndex = -1;
+        }
+
+        function setupAutocomplete() {
+            const input = document.getElementById('country-input');
+            const list = document.getElementById('autocomplete-list');
+
+            function renderSuggestions(filterText) {
+                const q = normalize(filterText);
+                if (!q) {
+                    hideDropdown();
+                    return;
+                }
+
+                const usedNames = new Set(guesses.map(g => g.name));
+                const available = COUNTRIES.filter(c => !usedNames.has(c.name));
+
+                const startsWith = available.filter(c => normalize(c.name).startsWith(q));
+                const contains = available.filter(c => !normalize(c.name).startsWith(q) && normalize(c.name).includes(q));
+                const results = [...startsWith, ...contains].slice(0, 7);
+
+                if (results.length === 0) {
+                    hideDropdown();
+                    return;
+                }
+
+                list.innerHTML = '';
+                selectedDropdownIndex = -1;
+
+                results.forEach((country) => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'w-full text-left px-4 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-800 focus:bg-slate-800 focus:outline-none transition-colors cursor-pointer';
+                    btn.textContent = country.name;
+                    btn.addEventListener('click', () => {
+                        submitGuess(country.name);
+                    });
+                    list.appendChild(btn);
+                });
+
+                list.classList.remove('hidden');
+                requestAnimationFrame(() => {
+                    list.classList.add('is-visible');
+                });
+            }
+
+            input.addEventListener('input', (e) => renderSuggestions(e.target.value));
+
+            input.addEventListener('keydown', (e) => {
+                const items = list.querySelectorAll('button');
+                if (list.classList.contains('hidden') || items.length === 0) return;
+
+                if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    selectedDropdownIndex = (selectedDropdownIndex + 1) % items.length;
+                    highlightItem(items);
+                } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    selectedDropdownIndex = (selectedDropdownIndex - 1 + items.length) % items.length;
+                    highlightItem(items);
+                } else if (e.key === 'Enter' && selectedDropdownIndex >= 0) {
+                    e.preventDefault();
+                    items[selectedDropdownIndex].click();
+                } else if (e.key === 'Escape') {
+                    hideDropdown();
+                }
+            });
+
+            function highlightItem(items) {
+                items.forEach((el, idx) => {
+                    if (idx === selectedDropdownIndex) {
+                        el.classList.add('bg-slate-800', 'font-bold', 'text-amber-300');
+                        el.scrollIntoView({ block: 'nearest' });
+                    } else {
+                        el.classList.remove('bg-slate-800', 'font-bold', 'text-amber-300');
+                    }
+                });
+            }
+
+            document.addEventListener('click', (e) => {
+                if (!e.target.closest('#input-area')) {
+                    hideDropdown();
+                }
+            });
+        }
+
+        /**
+         * MODAL DE RESULTADOS, ESTADÍSTICAS Y COMPARTIR
+         */
+        function openResultsModal() {
+            const title = document.getElementById('stats-title');
+            const revealBox = document.getElementById('answer-reveal');
+            const answerCountry = document.getElementById('answer-country');
+            const answerDetail = document.getElementById('answer-detail');
+            const shareBtn = document.getElementById('btn-share');
+
+            if (gameOver) {
+                title.textContent = won
+                    ? (guesses.length === 1 ? '¡A la primera!' : '¡Resuelto!')
+                    : 'Fin de los intentos';
+                revealBox.classList.remove('hidden');
+                answerCountry.textContent = targetCountry.name;
+                answerDetail.textContent = `${targetCountry.synagogues.toLocaleString('es-ES')} sinagogas estimadas`;
+                shareBtn.classList.remove('hidden');
+            } else {
+                title.textContent = 'Estadísticas';
+                revealBox.classList.add('hidden');
+                shareBtn.classList.add('hidden');
+            }
+
+            const winPct = stats.played > 0 ? Math.round((stats.wins / stats.played) * 100) : 0;
+            document.getElementById('stat-played').textContent = stats.played;
+            document.getElementById('stat-winpct').textContent = `${winPct}%`;
+            document.getElementById('stat-streak').textContent = stats.streak;
+            document.getElementById('stat-maxstreak').textContent = stats.maxStreak;
+
+            const badgeEl = document.getElementById('jerusalem-badge');
+            if (badgeEl) {
+                if (stats.jerusalemTriangleUnlocked || stats.badges?.jerusalem) {
+                    badgeEl.classList.remove('hidden');
+                } else {
+                    badgeEl.classList.add('hidden');
+                }
+            }
+
+            openModal('modal-stats');
+        }
+
+        function shareResults() {
+            const header = isPracticeMode
+                ? `✡️ Sinagoguesser (Práctica) ${won ? guesses.length : 'X'}/${MAX_ATTEMPTS}`
+                : `✡️ Sinagoguesser #${dailyChallengeNum} ${won ? guesses.length : 'X'}/${MAX_ATTEMPTS}`;
+
+            const rows = guesses.map(g => {
+                const emoji = getDirectionEmoji(g.arrow);
+                if (g.isCorrect) return '🟩🟩🟩🟩🟩 ✓';
+                if (g.distance < 2500) return `🟨🟨🟨⬛⬛ ${emoji}`;
+                return `⬛⬛⬛⬛⬛ ${emoji}`;
+            }).join('\n');
+
+            const text = `${header}\n${rows}`;
+
+            const tempArea = document.createElement('textarea');
+            tempArea.value = text;
+            tempArea.style.position = 'fixed';
+            tempArea.style.opacity = '0';
+            document.body.appendChild(tempArea);
+            tempArea.select();
+            try {
+                document.execCommand('copy');
+                showToast('Resultado copiado al portapapeles');
+            } catch (e) {
+                showToast('No se pudo copiar');
+            }
+            document.body.removeChild(tempArea);
+        }
+
+        function startCountdownTimer() {
+            const el = document.getElementById('countdown');
+            function tick() {
+                const now = new Date();
+                const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+                const diff = Math.max(0, tomorrow - now);
+                const h = String(Math.floor(diff / 3600000)).padStart(2, '0');
+                const m = String(Math.floor((diff % 3600000) / 60000)).padStart(2, '0');
+                const s = String(Math.floor((diff % 60000) / 1000)).padStart(2, '0');
+                el.textContent = `${h}:${m}:${s}`;
+            }
+            tick();
+            setInterval(tick, 1000);
+        }
+
+        /**
+         * EVENTOS E INICIALIZACIÓN
+         */
+        document.getElementById('guess-form').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const val = document.getElementById('country-input').value;
+            submitGuess(val);
+        });
+
+        document.getElementById('btn-help').addEventListener('click', () => {
+            openModal('modal-help');
+        });
+
+        document.getElementById('btn-stats').addEventListener('click', () => {
+            openResultsModal();
+        });
+
+        document.getElementById('btn-open-results').addEventListener('click', () => {
+            openResultsModal();
+        });
+
+        document.getElementById('btn-practice').addEventListener('click', () => {
+            startPracticeGame();
+        });
+
+        document.getElementById('btn-share').addEventListener('click', () => {
+            shareResults();
+        });
+
+        document.querySelectorAll('[data-close]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                closeModal(btn.getAttribute('data-close'));
+            });
+        });
+
+        document.querySelectorAll('.modal-backdrop').forEach(modal => {
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) {
+                    modal.classList.remove('is-open');
+                }
+            });
+        });
+
+        /**
+         * EASTER EGG MUSICAL: MELODÍA KLEZMER BASE Y CAMBIO A HAVA NAGILA AL TOCAR LA ESTRELLA
+         */
+        let audioCtx = null;
+        let currentTrack = 'base'; // 'base' (Nigun klezmer tranquilo) | 'hava' (Hava Nagila festivo)
+        let isAudioStarted = false;
+        let isMuted = false;
+        let volumeLevel = 0.35;
+        let melodyTimer = null;
+        let noteParticleTimer = null;
+        let melodyStep = 0;
+
+        // Melodía 1: Nigun Klezmer tradicional (de base, pausado y melódico)
+        const BASE_NIGUN_NOTES = [
+            [293.66, 0.55], [349.23, 0.30], [440.00, 0.55], [466.16, 0.30], [440.00, 0.55],
+            [392.00, 0.30], [349.23, 0.30], [329.63, 0.55], [293.66, 0.65],
+            [349.23, 0.45], [392.00, 0.30], [440.00, 0.55], [523.25, 0.30], [466.16, 0.45],
+            [440.00, 0.30], [392.00, 0.30], [349.23, 0.55], [329.63, 0.65],
+            [440.00, 0.45], [392.00, 0.30], [349.23, 0.45], [329.63, 0.30], [293.66, 0.85]
+        ];
+
+        // Melodía 2: Hava Nagila (al tocar la Estrella de David giratoria)
+        const HAVA_NAGILA_NOTES = [
+            // Frase A marcada
+            [329.63, 0.38], [329.63, 0.20], [415.30, 0.38], [349.23, 0.20], [329.63, 0.38],
+            [415.30, 0.38], [415.30, 0.20], [493.88, 0.38], [440.00, 0.20], [415.30, 0.38],
+            [440.00, 0.38], [440.00, 0.20], [523.25, 0.38], [493.88, 0.20], [440.00, 0.38],
+            [415.30, 0.22], [349.23, 0.22], [329.63, 0.58],
+            // Frase B alegre ("Hava nagila, hava nagila...")
+            [415.30, 0.20], [415.30, 0.20], [349.23, 0.20], [329.63, 0.36],
+            [415.30, 0.20], [415.30, 0.20], [349.23, 0.20], [329.63, 0.36],
+            [440.00, 0.20], [440.00, 0.20], [415.30, 0.20], [349.23, 0.36],
+            [329.63, 0.52],
+            // Frase C ascendente ("Uru, uru achim...")
+            [440.00, 0.20], [440.00, 0.20], [440.00, 0.32], [523.25, 0.20], [493.88, 0.20], [440.00, 0.32],
+            [493.88, 0.20], [493.88, 0.20], [493.88, 0.32], [587.33, 0.20], [523.25, 0.20], [493.88, 0.32],
+            [523.25, 0.22], [493.88, 0.22], [440.00, 0.22], [415.30, 0.22], [349.23, 0.22], [329.63, 0.62]
+        ];
+
+        // Melodía 3: Shalom Aleichem (Modo Shabat tranquilo al tocar 5 veces el footer)
+        const SHALOM_ALEICHEM_NOTES = [
+            [293.66, 0.55], [440.00, 0.55], [392.00, 0.35], [349.23, 0.35], [329.63, 0.55], [293.66, 0.75],
+            [349.23, 0.55], [523.25, 0.55], [466.16, 0.35], [440.00, 0.35], [392.00, 0.55], [440.00, 0.75],
+            [440.00, 0.45], [523.25, 0.35], [466.16, 0.45], [440.00, 0.35], [392.00, 0.45], [349.23, 0.35],
+            [329.63, 0.55], [293.66, 0.90]
+        ];
+
+        function ensureAudioContext() {
+            if (!audioCtx) {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContextClass();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        function playErrorSound() {
+            if (isMuted || volumeLevel <= 0) return;
+            ensureAudioContext();
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(195, now);
+            osc.frequency.exponentialRampToValueAtTime(135, now + 0.24);
+
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.exponentialRampToValueAtTime(0.28 * volumeLevel, now + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(now);
+            osc.stop(now + 0.28);
+        }
+
+        function playGameOverSound() {
+            if (isMuted || volumeLevel <= 0) return;
+            ensureAudioContext();
+            const now = audioCtx.currentTime;
+            const notes = [246.94, 220.00, 196.00, 164.81];
+
+            notes.forEach((freq, idx) => {
+                const start = now + idx * 0.16;
+                const dur = idx === notes.length - 1 ? 0.45 : 0.15;
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(freq, start);
+
+                gain.gain.setValueAtTime(0.001, start);
+                gain.gain.exponentialRampToValueAtTime(0.32 * volumeLevel, start + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(start);
+                osc.stop(start + dur + 0.02);
+            });
+        }
+
+        function playVictorySound() {
+            if (isMuted || volumeLevel <= 0) return;
+            ensureAudioContext();
+            const now = audioCtx.currentTime;
+            // Fanfarria triunfal estilo klezmer mayor (Mi - Sol# - Si - Mi agudo)
+            const fanfare = [
+                [329.63, 0.00, 0.14],
+                [415.30, 0.13, 0.14],
+                [493.88, 0.26, 0.16],
+                [659.25, 0.42, 0.48]
+            ];
+
+            fanfare.forEach(([freq, offset, dur]) => {
+                const start = now + offset;
+                const osc = audioCtx.createOscillator();
+                const osc2 = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+
+                osc.type = 'triangle';
+                osc2.type = 'sine';
+                osc.frequency.setValueAtTime(freq, start);
+                osc2.frequency.setValueAtTime(freq * 2, start);
+
+                gain.gain.setValueAtTime(0.001, start);
+                gain.gain.exponentialRampToValueAtTime(0.36 * volumeLevel, start + 0.025);
+                gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+
+                osc.connect(gain);
+                osc2.connect(gain);
+                gain.connect(audioCtx.destination);
+
+                osc.start(start);
+                osc2.start(start);
+                osc.stop(start + dur + 0.02);
+                osc2.stop(start + dur + 0.02);
+            });
+        }
+
+        function playKlezmerTone(freq, duration, isHava) {
+            if (isMuted || volumeLevel <= 0) return;
+            ensureAudioContext();
+
+            const now = audioCtx.currentTime;
+            const oscMain = audioCtx.createOscillator();
+            const oscHarmonic = audioCtx.createOscillator();
+            const filter = audioCtx.createBiquadFilter();
+            const mainGain = audioCtx.createGain();
+            const harmonicGain = audioCtx.createGain();
+
+            // Timbre nítido y claro tipo clarinete klezmer (onda cuadrada filtrada + armónico brillante)
+            oscMain.type = 'square';
+            oscMain.frequency.setValueAtTime(freq, now);
+
+            oscHarmonic.type = 'triangle';
+            oscHarmonic.frequency.setValueAtTime(freq * 2, now);
+
+            // Filtro más abierto para mayor claridad y brillo
+            filter.type = 'lowpass';
+            filter.frequency.setValueAtTime(isHava ? 3400 : 2600, now);
+            filter.Q.setValueAtTime(1.2, now);
+
+            // Volumen más suave de fondo escalado por el control de volumen
+            const peakVolume = (isHava ? 0.16 : 0.09) * volumeLevel;
+            harmonicGain.gain.setValueAtTime(isHava ? 0.14 : 0.08, now);
+
+            mainGain.gain.setValueAtTime(0.001, now);
+            mainGain.gain.exponentialRampToValueAtTime(Math.max(0.0015, peakVolume), now + 0.025);
+            mainGain.gain.setValueAtTime(Math.max(0.0015, peakVolume * 0.85), now + duration * 0.65);
+            mainGain.gain.exponentialRampToValueAtTime(0.001, now + duration * 0.94);
+
+            oscMain.connect(filter);
+            oscHarmonic.connect(harmonicGain);
+            harmonicGain.connect(filter);
+            filter.connect(mainGain);
+            mainGain.connect(audioCtx.destination);
+
+            oscMain.start(now);
+            oscHarmonic.start(now);
+            oscMain.stop(now + duration);
+            oscHarmonic.stop(now + duration);
+        }
+
+        function spawnFloatingNote() {
+            const container = document.getElementById('easter-egg-star');
+            if (!container || isMuted) return;
+            const notes = ['♪', '♫', '♬'];
+            const span = document.createElement('span');
+            span.className = 'music-note-particle text-amber-300 text-xs font-bold';
+            span.textContent = notes[Math.floor(Math.random() * notes.length)];
+            span.style.left = `${Math.random() * 24 - 4}px`;
+            span.style.top = '-4px';
+            container.appendChild(span);
+            setTimeout(() => span.remove(), 1400);
+        }
+
+        function stepMelody() {
+            if (!isAudioStarted) return;
+            const isHava = currentTrack === 'hava';
+            const notes = isHava
+                ? HAVA_NAGILA_NOTES
+                : (currentTrack === 'shabbat' ? SHALOM_ALEICHEM_NOTES : BASE_NIGUN_NOTES);
+            const [freq, dur] = notes[melodyStep % notes.length];
+
+            playKlezmerTone(freq, dur, isHava);
+            melodyStep++;
+            melodyTimer = setTimeout(stepMelody, dur * 1000);
+        }
+
+        function startBackgroundMusic() {
+            if (isAudioStarted) return;
+            ensureAudioContext();
+            isAudioStarted = true;
+            melodyStep = 0;
+            stepMelody();
+        }
+
+        function toggleStarTrack() {
+            ensureAudioContext();
+            const starIcon = document.getElementById('header-star-icon');
+
+            if (isMuted) {
+                isMuted = false;
+                if (volumeLevel <= 0) {
+                    volumeLevel = 0.35;
+                    document.getElementById('volume-slider').value = 35;
+                }
+                updateMuteIcon();
+            }
+
+            if (!isAudioStarted || currentTrack === 'base') {
+                // Cambiar a Hava Nagila festivo y girar la estrella
+                currentTrack = 'hava';
+                isAudioStarted = true;
+                melodyStep = 0;
+                clearTimeout(melodyTimer);
+                clearInterval(noteParticleTimer);
+                unlockBadge('hava');
+
+                starIcon.classList.add('star-playing');
+                spawnFloatingNote();
+                noteParticleTimer = setInterval(spawnFloatingNote, 600);
+                stepMelody();
+                showToast('🎶 ¡Hava Nagila!');
+            } else {
+                // Volver a la melodía klezmer de base
+                currentTrack = 'base';
+                melodyStep = 0;
+                clearTimeout(melodyTimer);
+                clearInterval(noteParticleTimer);
+
+                starIcon.classList.remove('star-playing');
+                stepMelody();
+                showToast('🎵 Melodía klezmer de base');
+            }
+        }
+
+        function updateMuteIcon() {
+            const onIcon = document.getElementById('icon-sound-on');
+            const offIcon = document.getElementById('icon-sound-off');
+            if (isMuted) {
+                onIcon.classList.add('hidden');
+                offIcon.classList.remove('hidden');
+            } else {
+                onIcon.classList.remove('hidden');
+                offIcon.classList.add('hidden');
+            }
+        }
+
+        const volumeSlider = document.getElementById('volume-slider');
+        volumeSlider.addEventListener('input', (e) => {
+            ensureAudioContext();
+            if (!isAudioStarted) startBackgroundMusic();
+            const val = Number(e.target.value);
+            volumeLevel = val / 100;
+            isMuted = val === 0;
+            updateMuteIcon();
+        });
+
+        document.getElementById('btn-mute').addEventListener('click', () => {
+            ensureAudioContext();
+            if (!isAudioStarted) {
+                isMuted = false;
+                if (volumeLevel <= 0) {
+                    volumeLevel = 0.35;
+                    volumeSlider.value = 35;
+                }
+                updateMuteIcon();
+                startBackgroundMusic();
+                showToast('🔊 Música activada');
+                return;
+            }
+            isMuted = !isMuted;
+            if (!isMuted && volumeLevel <= 0) {
+                volumeLevel = 0.35;
+                volumeSlider.value = 35;
+            }
+            updateMuteIcon();
+            showToast(isMuted ? '🔇 Sonido silenciado' : '🔊 Sonido activado');
+        });
+
+        const easterEggBtn = document.getElementById('easter-egg-star');
+        easterEggBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleStarTrack();
+        });
+        easterEggBtn.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                toggleStarTrack();
+            }
+        });
+
+        // Iniciar la música klezmer de base automáticamente al primer toque/clic en el juego
+        function unlockAudioOnFirstGesture(e) {
+            if (e.target.closest('#easter-egg-star') || e.target.closest('#btn-mute') || e.target.closest('#volume-slider')) return;
+            startBackgroundMusic();
+            document.removeEventListener('pointerdown', unlockAudioOnFirstGesture);
+            document.removeEventListener('keydown', unlockAudioOnFirstGesture);
+        }
+        document.addEventListener('pointerdown', unlockAudioOnFirstGesture);
+        document.addEventListener('keydown', unlockAudioOnFirstGesture);
+
+        /**
+         * EASTER EGGS ADICIONALES: LLUVIA DE ESTRELLAS, JANUQUIÁ DE 9 VELAS Y MODO SHABAT
+         */
+        function triggerStarRain() {
+            const symbols = ['✡️', '✨', '⭐', '🌟'];
+            for (let i = 0; i < 28; i++) {
+                setTimeout(() => {
+                    const el = document.createElement('span');
+                    el.className = 'star-rain-particle text-lg sm:text-xl select-none';
+                    el.textContent = symbols[Math.floor(Math.random() * symbols.length)];
+                    el.style.left = `${Math.random() * 96 + 2}vw`;
+                    el.style.animationDuration = `${1.9 + Math.random() * 1.1}s`;
+                    document.body.appendChild(el);
+                    setTimeout(() => el.remove(), 3100);
+                }, i * 55);
+            }
+        }
+
+        function triggerCustomRain(symbols, count = 26) {
+            for (let i = 0; i < count; i++) {
+                setTimeout(() => {
+                    const el = document.createElement('span');
+                    el.className = 'star-rain-particle text-lg sm:text-xl select-none';
+                    el.textContent = symbols[Math.floor(Math.random() * symbols.length)];
+                    el.style.left = `${Math.random() * 96 + 2}vw`;
+                    el.style.animationDuration = `${1.9 + Math.random() * 1.1}s`;
+                    document.body.appendChild(el);
+                    setTimeout(() => el.remove(), 3100);
+                }, i * 55);
+            }
+        }
+
+        function playCoinSound() {
+            if (isMuted || volumeLevel <= 0) return;
+            ensureAudioContext();
+            const now = audioCtx.currentTime;
+            const chimes = [
+                [1318.51, 0.00, 0.16],
+                [1760.00, 0.08, 0.22],
+                [2093.00, 0.16, 0.28],
+                [2637.02, 0.25, 0.35]
+            ];
+            chimes.forEach(([freq, offset, dur]) => {
+                const start = now + offset;
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, start);
+                gain.gain.setValueAtTime(0.001, start);
+                gain.gain.exponentialRampToValueAtTime(0.28 * volumeLevel, start + 0.015);
+                gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(start);
+                osc.stop(start + dur + 0.02);
+            });
+        }
+
+        function playBigYahuBeat() {
+            if (isMuted || volumeLevel <= 0) return;
+            ensureAudioContext();
+            const now = audioCtx.currentTime;
+            // Golpe grave estilo hip-hop / trap ("Big Yahu")
+            const hits = [
+                [98.00, 0.00, 0.22],
+                [98.00, 0.24, 0.16],
+                [130.81, 0.42, 0.20],
+                [146.83, 0.64, 0.38]
+            ];
+            hits.forEach(([freq, offset, dur]) => {
+                const start = now + offset;
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(freq, start);
+                osc.frequency.exponentialRampToValueAtTime(freq * 0.72, start + dur);
+                gain.gain.setValueAtTime(0.001, start);
+                gain.gain.exponentialRampToValueAtTime(0.32 * volumeLevel, start + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(start);
+                osc.stop(start + dur + 0.02);
+            });
+        }
+
+        function activateKotelEasterEgg() {
+            const figureEl = document.getElementById('kotel-figure-container');
+            if (figureEl) {
+                figureEl.classList.remove('hidden');
+            }
+            triggerCustomRain(['📄', '📃', '📜', '🕊️'], 28);
+            if (!isMuted && volumeLevel > 0) {
+                playKlezmerTone(293.66, 0.55, false);
+                setTimeout(() => playKlezmerTone(440.00, 0.65, false), 220);
+            }
+            unlockBadge('kotel');
+            showToast('🧱 Papelito guardado en el Muro de las Lamentaciones · ¡Mucha suerte!', 4200);
+        }
+
+        function activateBigYahuEasterEgg() {
+            triggerCustomRain(['🕶️', '🎙️', '📊', '🇮🇱'], 24);
+            playBigYahuBeat();
+            unlockBadge('bigyahu');
+            showToast('🕶️ BIG YAHU EN EL MICRO: "Mis gráficos confirman que estás muy cerca"', 4500);
+        }
+
+        document.getElementById('secret-coin-btn').addEventListener('click', (e) => {
+            e.stopPropagation();
+            triggerCustomRain(['🪙', '💰', '✨', '₪'], 30);
+            playCoinSound();
+            unlockBadge('gelt');
+            showToast('🪙 ¡Has encontrado un Shekel escondido (Gelt)! ¡Lluvia de monedas!', 3600);
+        });
+
+        // Januquiá de 9 brazos (Shamash central + 8 velas)
+        let hanukkahLitCount = 0;
+        const HANUKKAH_CANDLE_POSITIONS = [
+            [18, 1.5],  // 1. Shamash (vela piloto central)
+            [33, 6.2],  // 2. Noche 1 (derecha)
+            [29.5, 6.2],// 3. Noche 2
+            [26, 6.2],  // 4. Noche 3
+            [22.5, 6.2],// 5. Noche 4
+            [13.5, 6.2],// 6. Noche 5
+            [10, 6.2],  // 7. Noche 6
+            [6.5, 6.2], // 8. Noche 7
+            [3, 6.2]    // 9. Noche 8 (izquierda)
+        ];
+
+        function renderHanukkahFlames() {
+            document.querySelectorAll('.hanukkah-flames').forEach(group => {
+                group.innerHTML = '';
+                for (let i = 0; i < hanukkahLitCount; i++) {
+                    const [cx, cy] = HANUKKAH_CANDLE_POSITIONS[i];
+                    const flame = document.createElementNS('http://www.w3.org/2000/svg', 'ellipse');
+                    flame.setAttribute('cx', cx);
+                    flame.setAttribute('cy', cy);
+                    flame.setAttribute('rx', '1.15');
+                    flame.setAttribute('ry', '2.1');
+                    flame.setAttribute('fill', '#fde047');
+                    flame.setAttribute('stroke', 'none');
+                    flame.classList.add('candle-flame');
+                    group.appendChild(flame);
+                }
+            });
+        }
+
+        document.querySelectorAll('.hanukkiah-svg').forEach(svg => {
+            svg.addEventListener('click', (e) => {
+                e.stopPropagation();
+                ensureAudioContext();
+                hanukkahLitCount = (hanukkahLitCount % 9) + 1;
+                renderHanukkahFlames();
+
+                // Nota ascendente alegre por cada vela encendida
+                if (!isMuted && volumeLevel > 0) {
+                    const scale = [293.66, 329.63, 369.99, 392.00, 440.00, 493.88, 554.37, 587.33, 659.25];
+                    playKlezmerTone(scale[hanukkahLitCount - 1], 0.25, true);
+                }
+
+                if (hanukkahLitCount === 1) {
+                    showToast('🕯️ Shamash encendido');
+                } else if (hanukkahLitCount === 9) {
+                    triggerStarRain();
+                    unlockBadge('hanukkah');
+                    showToast('🕎 ¡Jag Janucá Sameaj! (9/9 velas encendidas)', 3500);
+                } else {
+                    showToast(`🕎 Noche ${hanukkahLitCount - 1} de Janucá`);
+                }
+            });
+        });
+
+        // Modo Shabat (5 clics en el texto del footer)
+        let footerTapCount = 0;
+        let isShabbatMode = false;
+        document.getElementById('shabbat-footer-trigger').addEventListener('click', () => {
+            footerTapCount++;
+            if (footerTapCount >= 5) {
+                footerTapCount = 0;
+                isShabbatMode = !isShabbatMode;
+                const candlesEl = document.getElementById('shabbat-candles');
+                const starIcon = document.getElementById('header-star-icon');
+
+                if (isShabbatMode) {
+                    document.body.classList.add('shabbat-mode');
+                    candlesEl.classList.remove('hidden');
+                    starIcon.classList.remove('star-playing');
+                    clearInterval(noteParticleTimer);
+                    unlockBadge('shabbat');
+
+                    ensureAudioContext();
+                    currentTrack = 'shabbat';
+                    isAudioStarted = true;
+                    melodyStep = 0;
+                    clearTimeout(melodyTimer);
+                    stepMelody();
+                    showToast('🕯️🕯️ ¡Shabat Shalom! Modo noche tranquila activado', 3500);
+                } else {
+                    document.body.classList.remove('shabbat-mode');
+                    candlesEl.classList.add('hidden');
+                    currentTrack = 'base';
+                    melodyStep = 0;
+                    clearTimeout(melodyTimer);
+                    stepMelody();
+                    showToast('✨ Modo estándar restaurado');
+                }
+            }
+        });
+
+        window.onload = function () {
+            loadStats();
+            setupAutocomplete();
+            initInteractiveMap();
+            initDailyGame();
+            startCountdownTimer();
+        };
+    </script>
+</body>
+</html>
